@@ -32,8 +32,9 @@ $('#sh').onclick=()=>navigator.share?navigator.share({title:v.t,url:link}):navig
 if(v.url)$('#am').onclick=()=>{const m=$('#pl video');m.style.height=m.style.height?'':'54px'};
 $('#x').onclick=()=>{p.innerHTML='';p.style.display='none';busy=false;window.P&&P.playVideo?P.playVideo():music()}}
 let ALL=[];function bind(box){box.onclick=box.onkeydown=e=>{if(e.key&&e.key!=='Enter')return;const c=e.target.closest('.v');if(c)play(ALL.find(v=>v.id===c.dataset.id))}}
+function autoTV(L,n){n=+n||20;const u=L.filter(v=>v.u&&!v.url&&v.s>30),f=u.filter(v=>/avotrou|avrotou|akpakpa|aquapa/i.test(v.t)).slice(0,Math.min(8,n)),r=u.filter(v=>!f.includes(v)&&['Adoration','Prédication','Convention'].includes(v.cat)).slice(0,n-f.length);return[...f,...r].sort((a,b)=>day(b).localeCompare(day(a))||a.id.localeCompare(b.id))}
 function send(f,col,msg){f.querySelector('button').outerHTML='<div class="bar"><button class="wa" value="wa">Envoyer par WhatsApp</button><button value="mail">Envoyer par e-mail</button></div>';
 f.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(f)),wa=e.submitter?.value==='wa';db.collection(col).add({...d,approved:false,date:Date.now()}).catch(()=>{});
 if(wa){window.open('https://wa.me/2290152552106?text='+encodeURIComponent('Bonjour, message depuis URHCFocus\n'+Object.entries(d).map(([k,v])=>k+' : '+v).join('\n')),'_blank');f.reset();return}
 try{const r=await(await fetch('https://formsubmit.co/ajax/fredyanahahounde@gmail.com',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({...d,_subject:'URHCFocus : '+col})})).json();if(String(r.success)!=='true')throw 0;f.reset();alert(msg)}catch(x){alert("L’e-mail n’est pas parti. Utilisez le bouton WhatsApp.")}}}
-send($('#fs'),'messages','Merci pour votre soutien. Message envoyé.');</script></body></html>
+send($('#fs'),'messages','Merci pour votre soutien. Message envoyé.');const c=$('#fs').elements;c.choix.onchange=()=>c.message.value='Bonjour, mon choix : '+c.choix.value+'.';</script></body></html>
