@@ -35,6 +35,7 @@ $('#sh').onclick=()=>navigator.share?navigator.share({title:v.t,url:link}):navig
 if(v.url)$('#am').onclick=()=>{const m=$('#pl video');m.style.height=m.style.height?'':'54px'};
 $('#x').onclick=()=>{p.innerHTML='';p.style.display='none';busy=false;window.P&&P.playVideo?P.playVideo():music()}}
 let ALL=[];function bind(box){box.onclick=box.onkeydown=e=>{if(e.key&&e.key!=='Enter')return;const c=e.target.closest('.v');if(c)play(ALL.find(v=>v.id===c.dataset.id))}}
+function autoTV(L,n){n=+n||20;const u=L.filter(v=>v.u&&!v.url&&v.s>30),f=u.filter(v=>/avotrou|avrotou|akpakpa|aquapa/i.test(v.t)).slice(0,Math.min(8,n)),r=u.filter(v=>!f.includes(v)&&['Adoration','Prédication','Convention'].includes(v.cat)).slice(0,n-f.length);return[...f,...r].sort((a,b)=>day(b).localeCompare(day(a))||a.id.localeCompare(b.id))}
 function send(f,col,msg){f.querySelector('button').outerHTML='<div class="bar"><button class="wa" value="wa">Envoyer par WhatsApp</button><button value="mail">Envoyer par e-mail</button></div>';
 f.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(f)),wa=e.submitter?.value==='wa';db.collection(col).add({...d,approved:false,date:Date.now()}).catch(()=>{});
 if(wa){window.open('https://wa.me/2290152552106?text='+encodeURIComponent('Bonjour, message depuis URHCFocus\n'+Object.entries(d).map(([k,v])=>k+' : '+v).join('\n')),'_blank');f.reset();return}
@@ -46,7 +47,10 @@ function slot(){if(CFG.direct)return[{id:CFG.direct,t:'En direct'},null];let t=(
 function tvSound(){if(!window.P||!P.unMute)return;P.unMute();P.setVolume(100);if(!held)P.playVideo();busy=true;au.pause();$('#mu').textContent='🔊';snd.textContent='Couper le son'}
 function tune(){if(held||!P||!P.getPlayerState||$('#pl').style.display==='grid')return;const[v,t]=slot();if(v.id!==cur){cur=v.id;P.loadVideoById({videoId:v.id,startSeconds:t||0});$('#tk').textContent=`Vous êtes sur URHCFocus. Vous regardez : ${v.t}. Merci de regarder.`}else{if(t!==null&&Math.abs(P.getCurrentTime()-t)>1.5)P.seekTo(t+.3,true);if(P.getPlayerState()!==1&&P.getPlayerState()!==3)P.playVideo()}}
 async function clock(){let last;for(let i=0;i<12;i++){const a=Date.now(),d=(await fetch(location.pathname+'?t='+a,{method:'HEAD',cache:'no-store'})).headers.get('date'),b=Date.now();if(!d)return;const x=+new Date(d);SK=x+500-(a+b)/2;if(last&&x>last){SK=x-(a+b)/2;return}last=x;await new Promise(r=>setTimeout(r,120))}}
-async function startTV(){const L=(await videos()).filter(v=>v.u&&!v.url&&v.s>30),f=L.filter(v=>/avotrou|avrotou|akpakpa|aquapa/i.test(v.t)).slice(0,8),r=L.filter(v=>!f.includes(v)&&['Adoration','Prédication','Convention'].includes(v.cat)).slice(0,20-f.length);Q=[...f,...r].sort((a,b)=>day(b).localeCompare(day(a))||a.id.localeCompare(b.id));TOTAL=Q.reduce((a,v)=>a+v.s,0);if(!TOTAL)return;await clock().catch(()=>{});
+async function startTV(){const all=await videos();try{CFG=(await db.doc('settings/site').get()).data()||{}}catch(e){}
+const L=all.filter(v=>!v.url&&v.s>30),ids=CFG.tvIds||[];Q=L.filter(v=>ids.includes(v.id));if(!Q.length)Q=autoTV(L,CFG.tvN);TOTAL=Q.reduce((a,v)=>a+v.s,0);if(!TOTAL)return;
+const key=c=>JSON.stringify([c?.tvIds,c?.tvN,c?.direct]),was=key(CFG);db.doc('settings/site').onSnapshot(d=>{if(!d.metadata.fromCache&&key(d.data())!==was)location.reload()});
+await clock().catch(()=>{});
 window.onYouTubeIframeAPIReady=()=>{const p=new YT.Player('tv',{playerVars:{autoplay:1,mute:1,controls:0,disablekb:1,fs:0,rel:0,playsinline:1},events:{onReady:()=>{P=p;tune();if(!off&&navigator.userActivation?.hasBeenActive)tvSound();else{au.pause();busy=true}setInterval(tune,2000)},onStateChange:e=>$('#scr').classList.toggle('play',e.data===1)}})};
 const sc=document.createElement('script');sc.src='https://www.youtube.com/iframe_api';document.head.append(sc);
 $('#pp').onclick=()=>{if(!P)return;held=!held;$('#pp').textContent=held?'▶️':'⏸️';held?P.pauseVideo():(tune(),P.playVideo())};
