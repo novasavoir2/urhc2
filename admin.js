@@ -1,9 +1,10 @@
 /* Administration d'URHCFocus. Chaque onglet se dessine quand on l'ouvre. */
 import { doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, collection, query, where, writeBatch } from './firebase.js';
 import { db, ADMINS, $, $$, esc, icone, norm, nombre, duree, quand, poids, dire, confirmer, feuille, melanger, ecrire } from './base.js';
-import { CFG, plier, deplier, reglages, videos, correspond, contient, enVue, enDirect, bientot, vignette, aFichier, retrouver } from './donnees.js';
+import { CFG, plier, deplier, plierAjout, plierClasse, citeURHC, classer, propre, reglages, videos, correspond, contient, enVue, enDirect, bientot, vignette, aFichier, retrouver } from './donnees.js';
 import { MOI, compte, suivre, NOMS, RAISON, chiffres, empreinte } from './soutien.js';
 import { televerser, versions } from './envoi.js';
+import { lireListe } from './tableur.js';
 import { autoTV, reconnaitre, brancher } from './tele.js';
 
 const site = () => doc(db, 'settings', 'site');
@@ -42,7 +43,7 @@ const mini = v => vignette(v) ? `<img loading="lazy" width="112" height="63" src
 const ligne = (v, actions, plus = '') => `<div class="li" data-id="${esc(v.id)}">${mini(v)}<span><b>${esc(v.t)}</b><small>${[v.c, v.d, v.s ? duree(v.s) : ''].filter(Boolean).map(esc).join(', ')}${plus}</small></span><div class="li-a">${actions}</div></div>`;
 
 const ONGLETS = {
-  tableau: ['tableau', 'Vue d’ensemble'], soutiens: ['don', 'Soutiens'], fichiers: ['hors', 'Téléchargements'], tv: ['tv', 'Télévision et direct'], videos: ['video', 'Vidéos'], accueil: ['accueil', 'Accueil et Médias'],
+  tableau: ['tableau', 'Vue d’ensemble'], soutiens: ['don', 'Soutiens'], fichiers: ['hors', 'Téléchargements'], tv: ['tv', 'Télévision et direct'], videos: ['video', 'Vidéos'], nouvelles: ['plus', 'Nouvelles vidéos'], partenaires: ['coeur', 'Partenaires'], accueil: ['accueil', 'Accueil et Médias'],
   actus: ['actus', 'Actualités'], messages: ['contact', 'Boîte de réception'], textes: ['texte', 'Textes et photos'], chaines: ['chaine', 'Chaînes et mots retirés'], guide: ['liste', 'Guide']
 };
 
@@ -199,7 +200,7 @@ ${CFG.liveUrl ? `<div class="rang"><button class="plein" id="stop">${enDirect() 
     const barre = () => {
       const k = C.size, t = L.length && L.every(v => C.has(v.id)); $('#vt').checked = t; $('#vt').indeterminate = k > 0 && !t;
       $('#vb').hidden = !k; B.classList.toggle('avec-barre', k > 0);
-      $('#vb').innerHTML = `<b>${nombre(k)} choisie${k > 1 ? 's' : ''}</b><div>${h ? `<button class="plein" data-g="">Remettre en ligne</button>${h === 'masquee' ? '<button data-g="supprimee">Supprimer</button>' : ''}` : '<button class="plein" data-g="masquee">Masquer</button><button data-g="supprimee">Supprimer</button><button data-v="home">Mettre à l’accueil</button><button data-v="med">En tête de Médias</button><button data-v="tv">Mettre à la TV</button><button data-v="prep">Préparer le téléchargement</button>'}<button data-rien>Annuler</button></div>`;
+      $('#vb').innerHTML = `<b>${nombre(k)} choisie${k > 1 ? 's' : ''}</b><div>${h ? `<button class="plein" data-g="">Remettre en ligne</button>${h === 'masquee' ? '<button data-g="supprimee">Supprimer</button>' : ''}` : '<button class="plein" data-g="masquee">Masquer</button><button data-g="supprimee">Supprimer</button><button data-v="home">Mettre à l’accueil</button><button data-v="med">En tête de Médias</button><button data-v="tv">Mettre à la TV</button><button data-v="classe">Classer</button><button data-v="prep">Préparer le téléchargement</button>'}<button data-rien>Annuler</button></div>`;
     };
     const tracer = () => {
       const q = $('#vq').value.trim(), c = $('#vc').value, titre_ = $('#vo').value === 't', nq = norm(q);
@@ -229,6 +230,15 @@ ${CFG.liveUrl ? `<div class="rang"><button class="plein" id="stop">${enDirect() 
         try { await ranger(X, et); } finally { if (bloc) await charger(); C.clear(); tracer(); }
         return dire(bloc ? `${nombre(k - bloc)} remise${k - bloc > 1 ? 's' : ''} en ligne. ${nombre(bloc)} restent masquées par leur chaîne ou par un mot : voyez « Chaînes et mots retirés ».` : `${nombre(k)} vidéo${s} ${{ masquee: 'masquée', supprimee: 'supprimée' }[et] || 'de nouveau en ligne'}${et ? s : ''}.`);
       }
+      if (w === 'classe') {
+        const d = feuille(`<h2>Classer ${nombre(k)} vidéo${s}</h2><p class="doux">Ce que vous écrivez s’affiche sous le titre. Un champ vide ne change rien.</p><form class="form">${champs({ cat: '', g: '', p: '', o: '' })}<button class="plein">Enregistrer</button></form>`, { large: true });
+        $('form', d).onsubmit = essai(async x => {
+          x.preventDefault(); const o = Object.fromEntries([...new FormData(x.target)].map(([a, b]) => [a, b.trim()]).filter(y => y[1])); if (!Object.keys(o).length) return dire('Écrivez au moins un champ.');
+          const r = doc(db, 'settings', 'classes'), deja = (await getDoc(r)).data() || {}, N = {};
+          for (const v of X) { const a = deja[v.id] ? JSON.parse(deja[v.id]) : []; N[v.id] = plierClasse({ cat: o.cat || a[0], g: o.g || a[1], p: o.p || a[2], o: o.o || a[3] }); Object.assign(v, o, { perso: true }); }
+          await setDoc(r, N, { merge: true }); d.close(); await regler({ maj: Date.now() }, `${nombre(k)} vidéo${s} classée${s}.`); C.clear(); tracer();
+        }); return;
+      }
       if (w === 'prep') { const P = X.filter(v => !aFichier(v) && /^[\w-]{11}$/.test(v.id)); if (!P.length) return dire('Déjà prêtes.'); await choisirPrep(P.map(v => v.id)); C.clear(); return tracer(); }
       if (w) {
         const ok = w === 'tv' ? X.filter(v => /^[\w-]{11}$/.test(v.id) && v.s > 30) : X, cle = w + 'Ids', I = [...new Set([...ok.map(v => v.id), ...(CFG[cle] || [])])].slice(0, 200);
@@ -237,7 +247,7 @@ ${CFG.liveUrl ? `<div class="rang"><button class="plein" id="stop">${enDirect() 
       const v = V.find(x => x.id === l); if (!v) return;
       if (e.target.closest('[data-mod]')) {
         const d = feuille(`<h2>Modifier</h2><form class="form"><label>Titre<input name="t" value="${esc(v.t)}" required></label>${champs(v)}<button class="plein">Enregistrer</button></form>`, { large: true });
-        $('form', d).onsubmit = essai(async x => { x.preventDefault(); const o = Object.fromEntries(new FormData(x.target)); await setDoc(doc(db, 'videos', v.id), o, { merge: true }); Object.assign(v, o); d.close(); await regler({ maj: Date.now() }); tracer(); });
+        $('form', d).onsubmit = essai(async x => { x.preventDefault(); const o = Object.fromEntries(new FormData(x.target)); await setDoc(doc(db, 'videos', v.id), o, { merge: true }); if (((await getDoc(doc(db, 'settings', 'classes'))).data() || {})[v.id]) await setDoc(doc(db, 'settings', 'classes'), { [v.id]: plierClasse(o) }, { merge: true }); Object.assign(v, o); d.close(); await regler({ maj: Date.now() }); tracer(); });
       }
     });
     $('#vf').onsubmit = essai(async e => {
@@ -252,6 +262,66 @@ ${CFG.liveUrl ? `<div class="rang"><button class="plein" id="stop">${enDirect() 
         await setDoc(doc(db, 'videos', id), { c: 'URHC', u: 1, ...(a ? {} : { d: aujourdhui() }), ...d, hidden: false }, { merge: true });
         await ranger([a || { id }], ''); dire('Vidéo publiée.'); await charger(true); VUE.videos();
       } finally { b.disabled = false; $('#vm').textContent = ''; }
+    });
+  },
+
+  /* Deux chemins : le programme du PC cherche sur YouTube, ou l'administrateur importe sa liste. */
+  async nouvelles() {
+    await charger(true);
+    B.innerHTML = `<h1>Nouvelles vidéos</h1>
+<section class="panneau"><h2>Chercher sur YouTube</h2><p>Votre PC cherche les vidéos publiées au nom de l’URHC et les ajoute au site. Il le fait aussi tout seul, une fois par jour.</p><div class="rang"><button class="plein" data-cher>${icone('chercher')} Chercher maintenant</button></div><p id="nt" aria-live="polite"></p></section>
+<section class="panneau"><h2>Importer ma liste</h2><p>Votre fichier Excel, ou la page créée par votre outil de recensement. Le site garde ce qu’il a déjà et n’ajoute que le nouveau.</p><label class="depot-z">${icone('liste')}<b>Choisir le fichier</b><span>Excel (.xlsx), CSV, HTML ou texte avec des liens YouTube</span><input type="file" id="nf" accept=".xlsx,.xls,.csv,.tsv,.html,.htm,.json,.txt"></label><div id="ni" aria-live="polite"></div></section>
+<h2>Ajoutées <small id="nn"></small></h2><div class="lis" id="nl"></div>`;
+    let n = 20;
+    const tracer = () => { const L = V.filter(v => v.ajout).sort((a, b) => (b.d || '').split('/').reverse().join('').localeCompare((a.d || '').split('/').reverse().join(''))); $('#nn').textContent = L.length ? nombre(L.length) : ''; $('#nl').innerHTML = L.slice(0, n).map(v => ligne(v, v.retrait ? '<button data-rem>Remettre</button>' : '<button data-mas>Masquer</button>')).join('') + (L.length > n ? '<button data-pl>Afficher plus</button>' : '') || '<p class="rien">Rien de nouveau pour le moment.</p>'; };
+    tracer();
+    let avant = 0;
+    const etat = async () => {
+      const O = (await getDoc(doc(db, 'settings', 'outil')).catch(() => null))?.data(), t = $('#nt'); if (!t) return false;
+      const vivant = O && Date.now() - O.t < 20 * 6e4, veut = +CFG.chercheLe || 0, q = x => new Date(x).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
+      t.innerHTML = !O ? 'Le programme n’est pas encore installé. Ouvrez l’onglet Téléchargements pour l’installer.' : !O.v ? 'Votre PC a encore l’ancien programme. Éteignez puis rallumez ce PC : il se met à jour tout seul.' : veut > (O.rt || 0) ? (vivant ? '<b class="marche">Recherche demandée.</b> Le PC la fait après la vidéo en cours, en quelques minutes.' : '<b>Recherche demandée.</b> Allumez le PC où le programme est installé.') : O.rt ? (O.re ? `La recherche du ${q(O.rt)} n’a pas abouti : ${esc(O.re)}` : `<b>${nombre(O.rn || 0)} nouvelle${O.rn > 1 ? 's' : ''} vidéo${O.rn > 1 ? 's' : ''}</b> à la recherche du ${q(O.rt)}.`) : 'Le PC fera sa première recherche dans un moment.';
+      if (avant && O?.rt > avant) { await charger(true); if ($('#nl')) tracer(); }
+      avant = O?.rt || 0; return true;
+    };
+    await etat(); const suivi = setInterval(async () => { if (!$('#nt') || !await etat()) clearInterval(suivi); }, 15000);
+    $('#nf').onchange = essai(async e => {
+      const f = e.target.files[0], Z = $('#ni'); e.target.value = ''; if (!f) return;
+      Z.innerHTML = '<p>Lecture de la liste…</p>';
+      let L; try { L = await lireListe(f); } catch (x) { Z.innerHTML = ''; throw x; }
+      const S = new Set(V.map(v => v.id)), N = L.filter(x => !S.has(x.id)), sansTitre = N.filter(x => !x.t), T = N.filter(x => x.t).map(x => ({ ...x, u: x.oui || citeURHC([x.t, x.c, x.plus].join(' ')) ? 1 : 0 })), O = T.filter(x => x.u), A = T.filter(x => !x.u), s = k => k > 1 ? 's' : '';
+      if (!L.length) { Z.innerHTML = '<p><b>Aucune vidéo YouTube dans ce fichier.</b> Il faut une colonne avec les liens ou les identifiants.</p>'; return; }
+      Z.innerHTML = `<div class="chiffres"><span><b>${nombre(L.length)}</b><span>dans la liste</span></span><span><b>${nombre(L.length - N.length)}</b><span>déjà sur le site</span></span><span><b>${nombre(N.length)}</b><span>nouvelle${s(N.length)}</span></span></div>${N.length ? '' : '<p><b>Tout est déjà là.</b></p>'}${sansTitre.length ? `<p class="doux">${sansTitre.length} sans titre : elles ne peuvent pas être ajoutées.</p>` : ''}<div class="rang">${O.length ? `<button class="plein" data-aj="u">Ajouter ${O.length > 1 ? `les ${nombre(O.length)}` : 'celle'} qui cite${O.length > 1 ? 'nt' : ''} l’URHC</button>` : ''}${A.length ? `<button data-aj="a">Ajouter ${O.length ? 'aussi ' : ''}${A.length > 1 ? `les ${nombre(A.length)} autres` : 'l’autre'}</button>` : ''}</div><div class="lis">${[...O, ...A].slice(0, 12).map(x => ligne(x, x.u ? '' : '<small>ne cite pas l’URHC</small>')).join('')}</div>`;
+      Z.onclick = essai(async y => {
+        const b = y.target.closest('[data-aj]'); if (!b) return;
+        b.disabled = true; const P = b.dataset.aj === 'u' ? O : A;
+        try { await ajouter(P); } catch (x) { b.disabled = false; throw x; }
+        b.remove(); dire(`${nombre(P.length)} vidéo${s(P.length)} ajoutée${s(P.length)}.`); await charger(true); if ($('#nl')) tracer();
+      });
+    });
+    B.onclick = essai(async e => {
+      if (e.target.closest('[data-cher]')) { await regler({ chercheLe: Date.now() }, 'C’est demandé à votre PC.'); return void await etat(); }
+      if (e.target.matches('[data-pl]')) { n += 50; return tracer(); }
+      const m = e.target.matches('[data-mas]'), v = (m || e.target.matches('[data-rem]')) && V.find(x => x.id === e.target.closest('.li').dataset.id);
+      if (v) { await ranger([v], m ? 'masquee' : ''); tracer(); dire(m ? 'Masquée.' : 'De nouveau en ligne.'); }
+    });
+  },
+
+  /* Le montant reste ici, dans une fiche que seul l'administrateur peut lire. Le site ne reçoit que les noms, les photos et l'ordre. */
+  async partenaires() {
+    const L = (await liste('partenaires')).sort((a, b) => (+b.montant || 0) - (+a.montant || 0) || a.date - b.date);
+    const fc = (x = {}) => `<label>Nom<input name="nom" required maxlength="80" value="${esc(x.nom || '')}"></label><label>Photo${x.photo ? ' (laissez vide pour garder celle-ci)' : ' (facultatif)'}<input type="file" name="f" accept="image/*"></label><label>Somme donnée, en francs<input name="montant" inputmode="numeric" pattern="[0-9 .]*" title="Écrivez la somme en chiffres" maxlength="15" value="${x.montant ? nombre1(x.montant) : ''}"></label>`, nombre1 = n => (+n).toLocaleString('fr-FR').replace(/\s/g, ' ');
+    const total = L.reduce((a, x) => a + (+x.montant || 0), 0);
+    B.innerHTML = `<h1>Partenaires</h1><p>Ils s’affichent sur la page « Partenaires », de celui qui a le plus donné à celui qui a le moins donné. <b>Personne ne voit les sommes sur le site.</b></p><form class="form" id="pa">${fc()}<button class="plein">Ajouter ce partenaire</button></form><h2>Dans l’ordre du site (${L.length})</h2>${total ? `<p class="doux">Total : ${nombre1(total)} F</p>` : ''}<div class="lis">${L.map((x, i) => `<div class="li" data-id="${x._}">${x.photo ? `<img loading="lazy" width="63" height="63" class="tete-p" src="${esc(x.photo)}" alt="">` : '<i class="vide tete-p"></i>'}<span><b>${i + 1}. ${esc(x.nom)}</b><small>${x.montant ? nombre1(x.montant) + ' F' : 'Somme non écrite'}</small></span><div class="li-a"><button data-plus>Ajouter une somme</button><button data-mod>${icone('modifier')} Modifier</button><button class="rond" data-sup aria-label="Supprimer">${icone('corbeille')}</button></div></div>`).join('') || '<p class="rien">Aucun partenaire pour le moment.</p>'}</div>`;
+    const publier = async () => { const P = (await liste('partenaires')).sort((a, b) => (+b.montant || 0) - (+a.montant || 0) || a.date - b.date); await setDoc(doc(db, 'settings', 'partenaires'), { L: P.map(x => ({ n: x.nom, i: x.photo || '' })) }); };
+    const chiffre = t => +String(t).replace(/\D/g, '') || 0;
+    const garder = async (f, x) => { const o = { nom: f.nom.value.trim(), montant: chiffre(f.montant.value), photo: x?.photo || '', date: x?.date || Date.now() }, i = f.f.files[0]; if (i) o.photo = (await televerser(await reduire(i))).url; x ? await updateDoc(doc(db, 'partenaires', x._), o) : await addDoc(collection(db, 'partenaires'), o); await publier(); };
+    $('#pa').onsubmit = essai(async e => { e.preventDefault(); const b = $('.plein', e.target); b.disabled = true; try { await garder(e.target); dire('Partenaire ajouté.'); VUE.partenaires(); } finally { b.disabled = false; } });
+    B.onclick = essai(async e => {
+      const x = L.find(y => y._ === e.target.closest('.li')?.dataset.id); if (!x) return;
+      if (e.target.closest('[data-sup]')) { if (!await confirmer('Retirer ce partenaire ?', x.nom, 'Retirer')) return; await deleteDoc(doc(db, 'partenaires', x._)); await publier(); return VUE.partenaires(); }
+      const plus = e.target.closest('[data-plus]'); if (!plus && !e.target.closest('[data-mod]')) return;
+      const d = feuille(plus ? `<h2>${esc(x.nom)}</h2><form class="form"><label>Nouvelle somme donnée, en francs<input name="montant" inputmode="numeric" required maxlength="15"></label><button class="plein">Ajouter</button></form>` : `<h2>Modifier</h2><form class="form">${fc(x)}<button class="plein">Enregistrer</button></form>`);
+      $('form', d).onsubmit = essai(async y => { y.preventDefault(); const f = y.target, b = $('.plein', f); b.disabled = true; try { if (plus) { await updateDoc(doc(db, 'partenaires', x._), { montant: (+x.montant || 0) + chiffre(f.montant.value) }); await publier(); } else await garder(f, x); d.close(); dire('Enregistré.'); VUE.partenaires(); } finally { b.disabled = false; } });
     });
   },
 
@@ -306,7 +376,7 @@ ${CFG.liveUrl ? `<div class="rang"><button class="plein" id="stop">${enDirect() 
   },
 
   async textes() {
-    const K = { accroche: 'Phrase d’accueil', horaires: 'Rendez-vous, un par ligne', histoire: 'Histoire', nom1: 'Nom du fondateur', nom2: 'Nom du successeur', resp: 'Responsables, un par ligne : Nom | Fonction', fondation: 'Présentation de la Fondation', apropos: 'Page La plateforme', contact: 'Coordonnées', soutien: 'Phrase de la page Soutenir' }, P = { logo: 'Logo de l’Église', f1: 'Photo du fondateur', s1: 'Photo du successeur', comite: 'Photo du comité' };
+    const K = { accroche: 'Phrase d’accueil', horaires: 'Rendez-vous, un par ligne', histoire: 'Histoire', nom1: 'Nom du fondateur', nom2: 'Nom du successeur', resp: 'Responsables, un par ligne : Nom | Fonction', fondation: 'Présentation de la Fondation', apropos: 'Page À propos d’URHCFocus', merci: 'Phrase de la page Partenaires', contact: 'Coordonnées', soutien: 'Phrase de la page Soutenir' }, P = { logo: 'Logo de l’Église', f1: 'Photo du fondateur', s1: 'Photo du successeur', comite: 'Photo du comité' };
     B.innerHTML = `<h1>Textes et photos</h1><p>Un champ vide garde le texte d’origine.</p><form class="form" id="tf">${Object.entries(K).map(([k, l]) => `<label>${l}<textarea name="${k}" rows="${['nom1', 'nom2', 'accroche'].includes(k) ? 2 : 5}">${esc(CFG[k] || '')}</textarea></label>`).join('')}${Object.entries(P).map(([k, l]) => `<label>${l}<input type="file" accept="image/*" data-p="${k}"></label>`).join('')}<button class="plein">Enregistrer</button></form>`;
     $('#tf').onsubmit = essai(async e => { e.preventDefault(); const b = $('.plein', e.target); b.disabled = true; try { const d = Object.fromEntries(new FormData(e.target)); for (const i of $$('[data-p]', e.target)) if (i.files[0]) d[i.dataset.p] = (await televerser(i.files[0])).url; await regler(d); } finally { b.disabled = false; } });
   },
@@ -340,6 +410,9 @@ ${CFG.liveUrl ? `<div class="rang"><button class="plein" id="stop">${enDirect() 
       ['Brancher notre chaîne de télévision', 'tv', 'tv', ['Demandez l’adresse du signal au technicien de la chaîne.', 'Collez-la dans « Brancher notre chaîne de télévision » et touchez « Essayer ».', 'Touchez « Brancher ».']],
       ['Choisir ce qui passe à la TV', 'liste', 'tv', ['Touchez « Programme de vidéos ».', 'Cherchez des vidéos et ajoutez-les, ou touchez « Choix automatique ».', 'Touchez « Enregistrer le programme ».']],
       ['Choisir les vidéos des pages', 'accueil', 'accueil', ['Choisissez « Page d’accueil » ou « Page Médias ».', 'Ajoutez vos vidéos, ou laissez vide : chacun verra alors des vidéos selon ses goûts.', 'Touchez « Enregistrer ».']],
+      ['Ajouter les nouvelles vidéos', 'plus', 'nouvelles', ['Touchez « Chercher maintenant » : votre PC cherche sur YouTube.', 'Ou choisissez votre fichier Excel.', 'Le site dit combien sont nouvelles et les ajoute.']],
+      ['Afficher un partenaire', 'coeur', 'partenaires', ['Écrivez son nom, ajoutez sa photo et la somme donnée.', 'La somme décide de sa place. Personne ne la voit sur le site.']],
+      ['Classer des vidéos', 'liste', 'videos', ['Cherchez et cochez les vidéos.', 'Touchez « Classer », puis écrivez le type, le groupe ou la paroisse.', 'Cela s’affiche alors sous le titre.']],
       ['Publier une actualité', 'actus', 'actus', ['Écrivez le titre et le texte.', 'Ajoutez une image si vous en avez une, puis publiez.']]
     ];
     B.innerHTML = `<h1>Guide</h1><p>Touchez ce que vous voulez faire.</p><div class="guide-a">${G.map(([t, i, o, E]) => `<details><summary>${icone(i)} ${t}</summary><div><ol>${E.map(x => `<li>${x}</li>`).join('')}</ol><a class="btn plein" href="#${o}">Y aller</a></div></details>`).join('')}</div>`;
@@ -383,7 +456,17 @@ async function importer(F, apres) {
     apres();
   };
 }
-/* On écrit aussi la fiche, pour qu'une vidéo d'une autre chaîne s'affiche bien. */
+/* Les nouvelles vidéos rejoignent le catalogue dans une seule fiche : le site reste rapide. */
+async function ajouter(P) {
+  const r = doc(db, 'settings', 'ajouts'), deja = (await getDoc(r)).data() || {}, N = {};
+  for (const x of P) { const c = classer(x.t + ' ' + x.sub), k = TYPES.find(t => norm(t) === norm(x.cat).replace(/s$/, '') || norm(t) === norm(x.cat)); N[x.id] = plierAjout({ ...c, ...(k && k !== 'Autres' && { cat: k }), t: propre(x.t).slice(0, 180), c: x.c || 'YouTube', d: x.d || aujourdhui(), s: x.s, n: x.n, l: x.l, u: x.u }); }
+  if (JSON.stringify({ ...deja, ...N }).length > 9e5) throw Error('cette liste est trop longue pour être ajoutée d’un coup. Gardez seulement celles qui citent l’URHC.');
+  await setDoc(r, N, { merge: true }); await regler({ maj: Date.now() }, '');
+}
+/* Une photo de téléphone est réduite avant l'envoi. */
+async function reduire(f) {
+  try { const i = await createImageBitmap(f), k = Math.min(1, 900 / Math.max(i.width, i.height)), c = Object.assign(document.createElement('canvas'), { width: i.width * k, height: i.height * k }); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); return new File([await new Promise(ok => c.toBlob(ok, 'image/jpeg', .86))], 'photo.jpg', { type: 'image/jpeg' }); } catch { return f; }
+}
 /* Les vidéos choisies à la main passent en premier dans le programme. Celles déjà prêtes quittent la liste. */
 async function choisirPrep(ids, retirer) {
   const A = (CFG.recupIds || []).filter(i => !ids.includes(i)), N = retirer ? A : [...A, ...ids];

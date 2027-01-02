@@ -1,13 +1,14 @@
 /* Le lecteur : vidéo de l'Église, audio (écran éteint compris) ou YouTube.
    Il reste ouvert en petit pendant qu'on parcourt le site. */
 import { addDoc, collection } from './firebase.js';
-import { db, $, $$, esc, icone, dire, feuille, lire, ecrire, nombre, duree, courriel, melanger, SITE, poids } from './base.js';
-import { TOUT, aFichier, aVideo, vignette, lien, sous, pastille, ilya, propre, estFavori, favori, noter, position, compter, trouver, videosDeSuite, enVue, relancee } from './donnees.js';
+import { db, $, $$, esc, icone, dire, feuille, lire, ecrire, nombre, duree, courriel, melanger, SITE, poids, banniere, autoriserBanniere, exact } from './base.js';
+import { TOUT, aFichier, aVideo, vignette, lien, sous, ilya, adresse, estFavori, favori, noter, position, compter, compteExact, trouver, videosDeSuite, enVue, relancee } from './donnees.js';
 import { source, garde, garderVue, proposer, exporter, retirer, enCours, annuler, bus, telecharges, dejaVues, mettreEnAttente, preparer } from './horsligne.js';
 import { profil } from './gouts.js';
+import { qualite, QUALITES, cadrer, choisirQualite, surveiller } from './image.js';
 
 
-let L, mv, ma, yt = null, v = null, mode = '', suite = [], local = false, src = '', jouait = false, relais = false, gardee = '', horloge = 0, fin = 0;
+let L, mv, ma, yt = null, v = null, mode = '', suite = [], local = false, src = '', jouait = false, relais = false, gardee = '', horloge = 0, fin = 0, cadre = null;
 /* La file de lecture : mode voulu, liste finie ou non, titres restants ; et le passage qui se répète. */
 let choisi = '', deListe = false, reste = 0, pa = null, pb = null, tic = 0;
 export const repetition = () => lire('rep', ''), melange = () => lire('alea', false);
@@ -15,9 +16,11 @@ export const enLecture = () => v;
 export const estPlein = () => !!L && !L.hidden && L.classList.contains('plein');
 const signal = () => dispatchEvent(new Event('media-joue'));
 const media = () => mode === 'audio' || relais ? ma : mv;
-const temps = () => mode === 'yt' ? yt?.getCurrentTime?.() || 0 : media().currentTime || 0;
-const longueur = () => { const d = mode === 'yt' ? yt?.getDuration?.() : media().duration; return Number.isFinite(d) && d || v?.s || 0; };
-const arrete = () => mode === 'yt' ? yt?.getPlayerState?.() !== 1 : media().paused;
+/* YouTube tient l'image, sauf quand l'audio a pris le relais écran éteint. */
+const surYT = () => mode === 'yt' && !relais;
+const temps = () => surYT() ? yt?.getCurrentTime?.() || 0 : media().currentTime || 0;
+const longueur = () => { const d = surYT() ? yt?.getDuration?.() : media().duration; return Number.isFinite(d) && d || v?.s || 0; };
+const arrete = () => surYT() ? yt?.getPlayerState?.() !== 1 : media().paused;
 
 function batir() {
   L = document.createElement('aside');
@@ -25,7 +28,7 @@ function batir() {
   L.hidden = true;
   L.setAttribute('aria-label', 'Lecteur');
   L.innerHTML = `<div class="ecran">
-<div class="scene"><video playsinline preload="metadata"></video><div id="cadre-yt"></div>
+<div class="scene"><video playsinline preload="metadata"></video><div class="yt"><div id="cadre-yt"></div></div>
 <div class="platine"><img alt=""><span class="ondes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
 <img class="marque" src="logo-focus.webp" alt="" draggable="false"><button class="rond agr" aria-label="Plein écran">${icone('plein')}</button><p class="panne" hidden></p></div>
 <button class="rond reduire" aria-label="Réduire le lecteur">${icone('reduire')}</button><button class="rond stop" aria-label="Fermer le lecteur">${icone('fermer')}</button></div>
@@ -33,6 +36,7 @@ function batir() {
 <div class="console"><input type="range" class="piste" min="0" max="1000" value="0" aria-label="Position"><div class="temps-l"><span class="t0">0:00</span><span class="t1">0:00</span></div>
 <div class="touches"><button class="rond" data-c="prec" aria-label="Précédent">${icone('precedent')}</button><button class="rond" data-c="recul" aria-label="Reculer de 10 secondes">${icone('recul')}</button><button class="rond gros jp" aria-label="Lire ou mettre en pause">${icone('pause')}</button><button class="rond" data-c="avance" aria-label="Avancer de 30 secondes">${icone('avance')}</button><button class="rond" data-c="suiv" aria-label="Suivant">${icone('suivant')}</button></div>
 <div class="outils"><button data-c="alea">${icone('hasard')}<span>Mélanger</span></button><button data-c="rep">${icone('repeter')}<span>Répéter</span></button><button data-c="pass">${icone('passage')}<span>Passage</span></button><button data-c="vitesse"><b>1×</b><span>Vitesse</span></button><button data-c="nuit">${icone('lune')}<span>Arrêt</span></button></div>
+<button class="qualite" data-c="qualite">${icone('reglages')}<span>Qualité de l’image</span><b></b></button>
 <div class="passage" hidden><button data-p="a">Début <b></b></button><button data-p="b">Fin <b></b></button><button class="rond" data-p="x" aria-label="Enlever le passage">${icone('fermer')}</button><p role="status"></p></div></div>
 <div class="fiche"></div><div class="suite"></div>`;
   ma = new Audio(); ma.preload = 'auto';
@@ -51,7 +55,7 @@ function batir() {
   $('.titre-mini', L).onclick = agrandir;
   $$('.jp', L).forEach(b => b.onclick = basculer);
   $('.piste', L).oninput = e => aller(e.target.value / 1000 * longueur());
-  $('.console', L).onclick = e => ({ recul: () => aller(temps() - 10), avance: () => aller(temps() + 30), prec: precedent, suiv: () => suivant(), vitesse: vitesse, nuit: minuterie, alea: melangerListe, rep: repeter, pass: ouvrirPassage })[e.target.closest('[data-c]')?.dataset.c]?.();
+  $('.console', L).onclick = e => ({ recul: () => aller(temps() - 10), avance: () => aller(temps() + 30), prec: precedent, suiv: () => suivant(), vitesse: vitesse, nuit: minuterie, alea: melangerListe, rep: repeter, pass: ouvrirPassage, qualite: changerQualite })[e.target.closest('[data-c]')?.dataset.c]?.();
 
   for (const m of [mv, ma]) {
     m.addEventListener('play', () => { if (m !== media()) return; signal(); etat(); });
@@ -68,28 +72,40 @@ function batir() {
     w.onpointermove = m => { const b = $('.scene', L).getBoundingClientRect(), c = x => Math.min(88, Math.max(0, x)) + '%'; w.style.left = c((m.clientX - b.left) / b.width * 100 - 6); w.style.top = c((m.clientY - b.top) / b.height * 100 - 8); w.style.right = 'auto'; };
     w.onpointerup = () => w.onpointermove = null;
   };
-  /* Écran éteint : la vidéo passe le relais à l'audio, au même endroit. */
+  addEventListener('compte', e => { if (v?.id !== e.detail) return; const b = $('[data-a=aime] span', L), n = $('.nv', L); if (b) b.textContent = exact(v.l); if (n) n.textContent = `${exact(v.n)} vue${v.n > 1 ? 's' : ''}`; });
+  cadre = cadrer($('.yt', L), 'moy');
+  /* Écran éteint ou application quittée : l'audio prend le relais, au même endroit.
+     Sans fichier audio, un message dans la barre du téléphone permet de revenir. */
   document.addEventListener('visibilitychange', () => {
-    if (!v || mode !== 'video' || !lire('ecran', true) || document.pictureInPictureElement) return;
-    if (document.hidden && jouait) {
-      relais = true; ma.src = src; ma.currentTime = mv.currentTime; ma.playbackRate = mv.playbackRate;
-      ma.play().then(() => mv.pause()).catch(() => { relais = false; });
-    } else if (!document.hidden && relais) {
+    if (!v || document.pictureInPictureElement) return;
+    if (document.hidden) {
+      if (!jouait || relais || mode === 'audio') return;
+      const t = temps(), prevenir = () => illustration(v).catch(() => '').then(i => banniere(v ? v.t : 'URHCFocus', 'Touchez pour revenir à votre vidéo.', i));
+      if (!lire('ecran', true) || mode === 'yt' && !aFichier(v)) return prevenir();
+      relais = true; ma.src = mode === 'yt' ? adresse(v, 'audio') : src; ma.currentTime = t; ma.playbackRate = lire('vit', 1);
+      ma.play().then(() => { mv.pause(); if (mode === 'yt') yt?.pauseVideo?.(); session(); }).catch(() => { relais = false; prevenir(); });
+    } else if (relais) {
       const t = ma.currentTime, p = !ma.paused;
-      relais = false; ma.pause(); mv.currentTime = t; ma.removeAttribute('src'); ma.load();
-      if (p) mv.play().catch(() => {});
+      relais = false; ma.pause(); ma.removeAttribute('src'); ma.load();
+      if (mode === 'yt') { if (!yt) return ouvrirYT(v, t); yt.seekTo?.(t, true); if (p) yt.playVideo?.(); return; }
+      mv.currentTime = t; if (p) mv.play().catch(() => {});
     }
   });
   bus.addEventListener('etat', e => v && e.detail.id === v.id && bouton(e.detail));
-  setInterval(() => { if (v && mode === 'yt' && !arrete() && (pb !== null || ++tic % 4 === 0)) avance(); }, 250);
+  setInterval(() => { if (v && surYT() && !arrete() && (pb !== null || ++tic % 4 === 0)) avance(); }, 250);
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* réglage facultatif */ }
 }
 
 /* ---------- Ouvrir ---------- */
+/* La meilleure source pour la qualité voulue : notre fichier s'il est assez fin, sinon YouTube. */
+const illisibles = new Set();
+const assez = x => { const q = qualite(x.id); return q === 'eco' || (x.h || 360) >= (q === 'haute' ? 720 : 480); };
+const mieuxSurYT = (x, g) => aVideo(x) && /^[\w-]{11}$/.test(x.id) && navigator.onLine && !illisibles.has(x.id) && !assez(x) && !(g.video && qualite(x.id) !== 'haute');
 export async function ouvrir(x, { mode: m, suite: s, plein = true, depuis, liste, suivi } = {}) {
   if (!x) return;
   const meme = v && v.id === x.id, g = garde(x.id);
   if (!suivi) { choisi = m || ''; if (!meme) deListe = !!liste; }
+  if (mieuxSurYT(x, g)) m ??= 'yt';
   m ??= g.video ? 'video' : g.audio ? 'audio' : undefined;
   m ??= aFichier(x) ? (aVideo(x) ? 'video' : 'audio') : 'yt';
   if (m === 'audio' && !aFichier(x)) return preparer(x, 'audio');
@@ -110,9 +126,14 @@ export async function ouvrir(x, { mode: m, suite: s, plein = true, depuis, liste
   mv.poster = im;
   dessiner();
   signal();
-  compter(x.id, 'views').catch(() => {});
+  compteExact(x).catch(() => {}).then(() => compter(x, 'views'));
   const t = depuis ?? (memoire || position(x.id));
-  if (m === 'yt') return ouvrirYT(x, t);
+  if (m === 'yt') {
+    if (!suivi) autoriserBanniere();
+    /* Application quittée : la suite commence directement en audio. */
+    if (document.hidden && aFichier(x) && lire('ecran', true)) { relais = true; ma.src = adresse(x, 'audio'); ma.playbackRate = lire('vit', 1); if (t) ma.currentTime = t; ma.play().catch(() => etat()); return session(); }
+    return ouvrirYT(x, t);
+  }
   const o = await source(x, m);
   if (v !== x || mode !== m) return;
   if (!o) return panne();
@@ -144,14 +165,15 @@ async function ouvrirYT(x, t) {
   if (!navigator.onLine) return panne();
   try { await chargerYT(); } catch { return panne(); }
   if (v !== x || mode !== 'yt') return;
-  const h = $('#cadre-yt', L) || $('.scene', L).insertBefore(Object.assign(document.createElement('div'), { id: 'cadre-yt' }), $('.platine', L));
+  const h = $('#cadre-yt', L) || $('.yt', L).appendChild(Object.assign(document.createElement('div'), { id: 'cadre-yt' }));
+  cadre.regler(qualite(x.id));
   yt = new YT.Player(h, {
     videoId: x.id, width: '100%', height: '100%',
-    playerVars: { autoplay: 1, rel: 0, playsinline: 1, start: Math.floor(t || 0) },
+    playerVars: { autoplay: 1, controls: 0, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3, start: Math.floor(t || 0) },
     events: {
       onReady: e => e.target.playVideo(),
-      onStateChange: e => { if (e.data === 1) signal(); if (e.data === 0) termine(); etat(); },
-      onError: () => panne('Cette vidéo n’est plus lisible ici. Elle a peut-être été retirée de sa chaîne.')
+      onStateChange: e => { if (e.data === 1) { signal(); surveiller(); } if (e.data === 0) termine(); etat(); },
+      onError: () => { illisibles.add(x.id); if (v === x && aFichier(x)) return ouvrir(x, { suivi: true }); panne('Cette vidéo n’est plus lisible ici. Elle a peut-être été retirée de YouTube.'); }
     }
   });
 }
@@ -164,7 +186,7 @@ function secours() {
 function panne(texte) {
   const p = $('.panne', L), hors = !navigator.onLine, n = telecharges().length + dejaVues().length;
   p.hidden = false;
-  p.innerHTML = `${icone('wifi')}<b>${texte ? 'Lecture impossible' : 'Cette vidéo a besoin de la connexion'}</b><span>${texte || (hors ? 'Vous êtes hors connexion.' : 'La connexion est trop faible ou coupée.')}</span>${n && !texte ? '<a class="btn" href="bibliotheque.html">Voir ce qui est sur mon appareil</a>' : '<button data-re>Réessayer</button>'}`;
+  p.innerHTML = `${icone('wifi')}<b>${texte ? 'Lecture impossible' : 'Cette vidéo a besoin de la connexion'}</b><span>${texte || (hors ? 'Vous êtes hors connexion.' : 'La connexion est trop faible ou coupée.')}</span>${n && !texte ? '<a class="btn" href="bibliotheque.html">Voir mes téléchargements</a>' : '<button data-re>Réessayer</button>'}`;
   const b = $('[data-re]', p);
   if (b) b.onclick = () => ouvrir(v, { mode });
 }
@@ -175,21 +197,20 @@ function couper() {
   if (src.startsWith('blob:')) URL.revokeObjectURL(src);
   src = '';
   if (yt) { try { yt.destroy(); } catch { /* déjà détruit */ } yt = null; }
-  if (!$('#cadre-yt', L)) $('.platine', L).insertAdjacentHTML('beforebegin', '<div id="cadre-yt"></div>');
-  $$('iframe', L).forEach(f => f.remove());
+  $('.yt', L).innerHTML = '<div id="cadre-yt"></div>';
 }
 
 /* ---------- Commandes ---------- */
 function basculer() {
   if (!v) return;
-  if (mode === 'yt') return arrete() ? yt?.playVideo?.() : yt?.pauseVideo?.();
+  if (surYT()) return arrete() ? yt?.playVideo?.() : yt?.pauseVideo?.();
   const m = media();
   m.paused ? m.play().catch(() => panne()) : m.pause();
 }
-export const pause = () => { if (!v) return; mode === 'yt' ? yt?.pauseVideo?.() : media().pause(); };
+export const pause = () => { if (!v) return; surYT() ? yt?.pauseVideo?.() : media().pause(); };
 function aller(t) {
   t = Math.max(0, Math.min(t, longueur() - 1));
-  mode === 'yt' ? yt?.seekTo?.(t, true) : media().currentTime = t;
+  surYT() ? yt?.seekTo?.(t, true) : media().currentTime = t;
   avance();
 }
 const lisible = x => navigator.onLine || Object.keys(garde(x.id)).length;
@@ -199,7 +220,7 @@ function suivant(auto) {
     if (deListe && auto) { etat(); return dire('C’est la fin de la liste.'); }
     if (!deListe) { suite = proches(v); reste = suite.length; }
   }
-  const x = suite.find(bon);
+  const x = document.hidden && suite.find(y => bon(y) && (aFichier(y) || garde(y.id).audio || garde(y.id).video)) || suite.find(bon);
   if (!x) { if (auto && repetition() === 'liste') { aller(0); return jouer(); } if (!auto) dire('C’est la fin de la liste.'); return etat(); }
   reste--;
   ouvrir(x, { mode: son ? 'audio' : undefined, suite: [...suite.filter(y => y.id !== x.id), v], plein: estPlein(), depuis: 0, suivi: true });
@@ -211,11 +232,17 @@ function precedent() {
   reste++;
   ouvrir(x, { mode: son ? 'audio' : undefined, suite: [v, ...suite.filter(y => y.id !== x.id)], plein: estPlein(), depuis: 0, suivi: true });
 }
-const jouer = () => mode === 'yt' ? yt?.playVideo?.() : media().play().catch(() => etat());
+const jouer = () => surYT() ? yt?.playVideo?.() : media().play().catch(() => etat());
+/* Plein écran : l'image seule pour nos fichiers, l'écran entier du lecteur pour YouTube. */
 function grand() {
-  if (mv.requestFullscreen) return mv.requestFullscreen().then(() => mv.videoWidth > mv.videoHeight && screen.orientation?.lock?.('landscape')).catch(() => {});
+  const e = mode === 'yt' ? $('.scene', L) : mv;
+  if (document.fullscreenElement) return document.exitFullscreen();
+  if (e.requestFullscreen) return e.requestFullscreen().then(() => (mode === 'yt' || mv.videoWidth > mv.videoHeight) && screen.orientation?.lock?.('landscape')).catch(() => {});
+  if (mode === 'yt') return e.classList.toggle('couche');
   mv.webkitEnterFullscreen?.();
 }
+/* La personne choisit la finesse de l'image ; la vidéo reprend au même endroit. */
+function changerQualite() { const x = v; choisirQualite(x.id, () => { if (v !== x) return; if (mode === 'audio') return dessiner(); const t = temps(); retenir(); const s = suite; couper(); v = null; ouvrir(x, { suite: s, suivi: true, depuis: t, plein: estPlein() }); }); }
 /* Répéter : non, toute la liste, ou ce titre seulement. */
 export function repeter() { const n = { '': 'liste', liste: 'une', une: '' }[repetition()]; ecrire('rep', n); outils(); }
 function melangerListe() { const o = !melange(); ecrire('alea', o); if (o) { suite = melanger(suite); dessiner(); } outils(); }
@@ -273,7 +300,7 @@ function avance() {
   if (pb !== null && t >= pb) return aller(pa);
   if (d) { const p = $('.piste', L); p.value = t / d * 1000; p.style.setProperty('--p', t / d * 100 + '%'); L.style.setProperty('--p', t / d * 100 + '%'); }
   $('.t0', L).textContent = duree(t); $('.t1', L).textContent = duree(d);
-  jouait = !arrete();
+  if (!document.hidden) jouait = !arrete();
   if (Date.now() - dernier > 5000) {
     dernier = Date.now(); retenir();
     if (d && (t / d > .3 || t > 8 && (mode === 'yt' || reserve() > Math.min(25, d - t - 1)))) conserver();
@@ -288,15 +315,16 @@ function marquer(p) {
 function etat() {
   const p = arrete();
   if (!document.hidden) jouait = !p;
+  if (!p && mode === 'video') surveiller();
   L.classList.toggle('joue', !p);
   marquer(p);
   $$('.jp', L).forEach(b => $('use', b).setAttribute('href', 'icones.svg#' + (p ? 'lire' : 'pause')));
-  if (navigator.mediaSession && mode !== 'yt') navigator.mediaSession.playbackState = p ? 'paused' : 'playing';
+  if (navigator.mediaSession && !surYT()) navigator.mediaSession.playbackState = p ? 'paused' : 'playing';
 }
 /* Barre de notification et écran verrouillé : titre, image et boutons du téléphone.
    L'image est fabriquée sur l'appareil, pour s'afficher aussi sans connexion ; à défaut, le logo. */
 const IMAGES = new Map();
-async function illustration(x) {
+export async function illustration(x) {
   if (IMAGES.has(x.id)) return IMAGES.get(x.id);
   const lire1 = async u => createImageBitmap(await (await fetch(u, { mode: 'cors', credentials: 'omit' })).blob());
   const logo = () => lire1('icone-512.png'), u = vignette(x), i = u ? await lire1(u).catch(logo) : await logo();
@@ -311,7 +339,7 @@ async function illustration(x) {
 function session() {
   const s = navigator.mediaSession, x = v;
   if (!s || !window.MediaMetadata) return;
-  const poser = (src, type) => { s.metadata = new MediaMetadata({ title: x.t, artist: sous(x), album: 'URHCFocus', artwork: [{ src, sizes: '512x512', type }] }); };
+  const poser = (src, type) => { s.metadata = new MediaMetadata({ title: x.t, artist: sous(x) || 'URHCFocus', album: 'URHCFocus', artwork: [{ src, sizes: '512x512', type }] }); };
   poser(IMAGES.get(x.id) || new URL('icone-512.png', location).href, IMAGES.has(x.id) ? 'image/jpeg' : 'image/png');
   illustration(x).then(u => v === x && poser(u, 'image/jpeg')).catch(() => {});
   const a = { play: basculer, pause: basculer, seekbackward: () => aller(temps() - 10), seekforward: () => aller(temps() + 30), previoustrack: precedent, nexttrack: () => suivant(), seekto: e => aller(e.seekTime), stop: fermer };
@@ -354,17 +382,18 @@ function bouton(x) {
 }
 function dessiner() {
   const f = aFichier(v), g = garde(v.id);
-  $('.titre-mini', L).innerHTML = `<b>${esc(v.t)}</b><small>${esc(sous(v))}</small>`;
+  $('.titre-mini', L).innerHTML = `<b>${esc(v.t)}</b>${sous(v) ? `<small>${esc(sous(v))}</small>` : ''}`;
   $('.fiche', L).innerHTML = `<h2>${esc(v.t)}</h2>
-${f && aVideo(v) ? `<div class="bascule" role="group" aria-label="Mode de lecture"><button data-a="video" aria-pressed="${mode === 'video'}">${icone('video')} Regarder</button><button data-a="audio" aria-pressed="${mode === 'audio'}">${icone('casque')} Version audio</button></div>` : ''}
-<div class="ligne-c">${pastille(v)}<span class="nom"><b>${esc(propre(v.c))}</b><small>${esc([v.p || v.o, v.g].filter(Boolean).join(', ') || v.cat)}</small></span><div class="actions"><button data-a="aime" class="${lire('l' + v.id, 0) ? 'actif' : ''}" aria-label="J’aime">${icone('coeur')}<span>${nombre(v.l)}</span></button><button data-a="fav" class="${estFavori(v.id) ? 'actif' : ''}">${icone('favori')}<span>Favori</span></button><button data-a="dl"></button><button data-a="part">${icone('partage')}<span>Partager</span></button><button data-a="autres">${icone('points')}<span>Plus</span></button></div></div>
-<details class="desc"><summary>${nombre(v.n)} vue${v.n > 1 ? 's' : ''}${v.d ? ' • ' + ilya(v.d) : ''}${local || Object.keys(g).length ? ' • <b class="ici-s">Disponible sans connexion</b>' : ''}</summary><p>${[v.cat !== 'Autres' && v.cat, v.g, v.p && 'Paroisse : ' + v.p, v.o, v.d && 'Publiée le ' + v.d].filter(Boolean).map(esc).join(' • ')}</p></details>`;
+${f && aVideo(v) ? `<div class="bascule" role="group" aria-label="Mode de lecture"><button data-a="video" aria-pressed="${mode !== 'audio'}">${icone('video')} Regarder</button><button data-a="audio" aria-pressed="${mode === 'audio'}">${icone('casque')} Version audio</button></div>` : ''}
+${sous(v) ? `<p class="range">${esc(sous(v))}</p>` : ''}<div class="ligne-c"><div class="actions"><button data-a="aime" class="${lire('l' + v.id, 0) ? 'actif' : ''}" aria-label="J’aime">${icone('coeur')}<span>${exact(v.l)}</span></button><button data-a="fav" class="${estFavori(v.id) ? 'actif' : ''}">${icone('favori')}<span>Favori</span></button><button data-a="dl"></button><button data-a="part">${icone('partage')}<span>Partager</span></button><button data-a="autres">${icone('points')}<span>Plus</span></button></div></div>
+<details class="desc"><summary><span class="nv">${exact(v.n)} vue${v.n > 1 ? 's' : ''}</span>${v.d ? ' • ' + ilya(v.d) : ''}${local || Object.keys(g).length ? ' • <b class="ici-s">Disponible sans connexion</b>' : ''}</summary><p>${v.d ? 'Publiée le ' + esc(v.d) : ''}</p></details>`;
   bouton();
   $('[data-c=vitesse] b', L).textContent = String(lire('vit', 1)).replace('.', ',') + '×';
+  $('.qualite b', L).textContent = QUALITES[qualite(v.id)];
   $('.fiche', L).onclick = e => agir(e.target.closest('[data-a]')?.dataset.a, v);
   outils();
   const S = (choisi === 'audio' ? suite.filter(aFichier) : suite).filter(lisible).slice(0, 18);
-  $('.suite', L).innerHTML = S.length ? `<div class="suite-t"><h3>À suivre</h3><label class="inter"><input type="checkbox" ${lire('enchainer', true) ? 'checked' : ''}><i></i> Enchaîner</label></div>${S.map((x, i) => `<button class="sv"${i > 5 ? ' hidden' : ''} data-id="${esc(x.id)}">${vignette(x) ? `<img loading="lazy" width="120" height="68" src="${esc(vignette(x))}" alt="">` : '<i class="vide"></i>'}<span><b>${esc(x.t)}</b><small>${esc(propre(x.c))}</small><small>${nombre(x.n)} vue${x.n > 1 ? 's' : ''}${x.s ? ' • ' + duree(x.s) : ''}</small></span></button>`).join('')}${S.length > 6 ? '<p class="centre"><button class="creux" data-vp>Voir plus</button></p>' : ''}` : '';
+  $('.suite', L).innerHTML = S.length ? `<div class="suite-t"><h3>À suivre</h3><label class="inter"><input type="checkbox" ${lire('enchainer', true) ? 'checked' : ''}><i></i> Enchaîner</label></div>${S.map((x, i) => `<button class="sv"${i > 5 ? ' hidden' : ''} data-id="${esc(x.id)}">${vignette(x) ? `<img loading="lazy" width="120" height="68" src="${esc(vignette(x))}" alt="">` : '<i class="vide"></i>'}<span><b>${esc(x.t)}</b><small>${nombre(x.n)} vue${x.n > 1 ? 's' : ''}${x.s ? ' • ' + duree(x.s) : ''}</small></span></button>`).join('')}${S.length > 6 ? '<p class="centre"><button class="creux" data-vp>Voir plus</button></p>' : ''}` : '';
   $('.suite', L).onclick = e => { if (e.target.closest('[data-vp]')) { $$('.sv[hidden]', L).forEach(x => x.hidden = false); return e.target.parentElement.remove(); } const b = e.target.closest('.sv'); if (b) ouvrir(suite.find(x => x.id === b.dataset.id), { suivi: true, mode: choisi === 'audio' ? 'audio' : undefined, suite: [...suite.filter(x => x.id !== b.dataset.id), v] }); };
   const c = $('.suite input', L);
   if (c) c.onchange = () => ecrire('enchainer', c.checked);
@@ -384,7 +413,7 @@ export async function agir(a, x, liste) {
   if (a === 'fermer') return fermer();
   const ici = v && v.id === x.id;
   if (a === 'regarder') return ouvrir(x, { suite: liste });
-  if (a === 'video') return ici && mode !== 'video' ? ouvrir(x, { mode: 'video' }) : ouvrir(x, { mode: 'video', suite: liste });
+  if (a === 'video') return ici && mode !== 'audio' ? undefined : ouvrir(x, { suite: liste });
   if (a === 'audio') return ouvrir(x, { mode: 'audio', suite: liste?.filter(aFichier) });
   if (a === 'dl') {
     if (enCours(x.id)) return annuler(x.id);
@@ -397,8 +426,9 @@ export async function agir(a, x, liste) {
   if (a === 'fav') { const o = favori(x.id); dire(o ? 'Ajouté à vos favoris.' : 'Retiré de vos favoris.'); if (ici) $('[data-a=fav]', L).classList.toggle('actif', o); return; }
   if (a === 'aime') {
     if (lire('l' + x.id, 0)) return dire('Vous aimez déjà cette vidéo.');
-    ecrire('l' + x.id, 1); compter(x.id, 'likes').catch(() => {});
+    ecrire('l' + x.id, 1); compter(x, 'likes');
     if (ici) $('[data-a=aime]', L).classList.add('actif');
+    dire('Merci ! Votre j’aime est compté.');
     return;
   }
   if (a === 'part') {

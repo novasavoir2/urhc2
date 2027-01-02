@@ -1,10 +1,10 @@
 /* Sans connexion : l'application entière est gardée sur l'appareil.
    Pages et scripts : ceux de l'appareil s'affichent tout de suite, la version en ligne les remplace derrière.
    Images et polices : celles de l'appareil d'abord. */
-const VERSION = 'urhc-2027-9';
-const COQUE = ['./', 'index.html', 'tv.html', 'eglise.html', 'medias.html', 'fondation.html', 'soutenir.html', 'contact.html', 'actualites.html', 'bibliotheque.html', 'apropos.html', 'compte.html', 'telechargements.html',
-  'style.css', 'app.js', 'base.js', 'donnees.js', 'soutien.js', 'horsligne.js', 'gouts.js', 'lecteur.js', 'tele.js', 'envoi.js', 'catalogue.js', 'firebase.js', 'firebase-compte.js', 'firebase-5AZ7RTIJ.js', 'firebase-ZC36563D.js',
-  'icones.svg', 'manifest.webmanifest', 'cinzel.woff2', 'montserrat.woff2', 'cinzel-ext.woff2', 'montserrat-ext.woff2', 'icone-192.png', 'icone-512.png',
+const VERSION = 'urhc-2027-10';
+const COQUE = ['./', 'index.html', 'tv.html', 'eglise.html', 'medias.html', 'fondation.html', 'soutenir.html', 'contact.html', 'actualites.html', 'bibliotheque.html', 'apropos.html', 'partenaires.html', 'compte.html', 'telechargements.html',
+  'style.css', 'app.js', 'base.js', 'donnees.js', 'soutien.js', 'horsligne.js', 'gouts.js', 'lecteur.js', 'image.js', 'tele.js', 'envoi.js', 'catalogue.js', 'firebase.js', 'firebase-compte.js', 'firebase-5AZ7RTIJ.js', 'firebase-ZC36563D.js',
+  'icones.svg', 'manifest.webmanifest', 'cinzel.woff2', 'montserrat.woff2', 'cinzel-ext.woff2', 'montserrat-ext.woff2', 'icone-192.png', 'icone-512.png', 'badge.png',
   'logo-urhc.webp', 'logo-focus.webp', 'fredy.webp', 'fondateur.webp', 'successeur.webp', 'comite.webp'];
 const GARDER = [VERSION, 'images', 'media', 'vus-media'];
 
@@ -54,4 +54,10 @@ self.addEventListener('fetch', e => {
     return e.respondWith(/\.(png|jpe?g|webp|woff2|svg)$/i.test(u.pathname) ? appareilDabord(r) : toutDeSuite(e));
   }
   if (r.destination === 'image' && /(^|\.)(ytimg\.com|cloudinary\.com)$/.test(u.hostname)) e.respondWith(vignette(r));
+});
+
+/* Le message de la barre du téléphone ramène dans l'application déjà ouverte. */
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(L => L.length ? L[0].focus() : self.clients.openWindow(e.notification.data?.url || './')));
 });

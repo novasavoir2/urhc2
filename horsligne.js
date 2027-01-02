@@ -4,6 +4,7 @@
 import { doc, getDoc } from './firebase.js';
 import { db, lire, ecrire, dire, poids, feuille, icone, esc, $, $$ } from './base.js';
 import { adresse, brut, aFichier, aVideo, deplier, trouver, vignette } from './donnees.js';
+import { qualite } from './image.js';
 import { peut, inviter, demander } from './soutien.js';
 
 export const bus = new EventTarget();
@@ -32,9 +33,9 @@ export async function source(v, type) {
     const r = await chercher(x.cle).catch(() => null);
     if (r) return { src: URL.createObjectURL(await r.blob()), local: true };
   }
-  return aFichier(v) ? { src: adresse(v, type, leger() ? 'leger' : ''), local: false } : null;
+  return aFichier(v) ? { src: adresse(v, type, leger(v.id) ? 'leger' : ''), local: false } : null;
 }
-export const leger = () => lire('leger', true);
+export const leger = id => qualite(id) === 'eco';
 
 async function copier(url, cache, signal, suivi) {
   let r = await fetch(url, { signal });
@@ -52,29 +53,29 @@ async function copier(url, cache, signal, suivi) {
 const garderImage = async (v, cache) => { const u = vignette(v); if (!/^https:/.test(u)) return; try { const r = await fetch(u, { mode: 'cors', credentials: 'omit' }); if (r.ok) await (await caches.open(cache)).put(u, r); } catch { /* le logo la remplace */ } };
 const taille = url => fetch(url, { method: 'HEAD' }).then(r => r.ok ? +r.headers.get('content-length') || 0 : 0).catch(() => 0);
 
-/* Le choix vidéo ou audio, avec le poids de chacun. */
+/* Le choix de la qualité, avec le poids de chacune. Le même partout : télécharger ou exporter. */
+function qualites(v) {
+  const L = [];
+  if (aVideo(v)) {
+    L.push(['video', brut(v.url), v.leger ? 'Bonne qualité' : 'Vidéo', (v.h || 360) + 'p, belle image', 'video']);
+    if (v.leger) L.push(['video', brut(v.leger), 'Économiser mes données', '240p, pour un petit téléphone', 'hors']);
+  }
+  L.push(['audio', adresse(v, 'audio'), 'Audio seulement', 'S’écoute écran éteint', 'casque']);
+  return L;
+}
+function choisirFichier(titre, v, note, suite) {
+  const L = qualites(v), g = garde(v.id), la = ([t, u]) => g[t] && brut(g[t].cle) === u;
+  const d = feuille(`<h2>${titre}</h2><p class="doux">${esc(v.t)}</p><div class="choix">${L.map((x, k) => `<button data-k="${k}">${icone(x[4])}<span><b>${x[2]}</b><small>${la(x) ? 'Déjà sur votre appareil' : x[3]}</small></span><em data-p></em></button>`).join('')}</div>${note ? `<p class="doux petit">${note}</p>` : ''}`);
+  L.forEach(([, u], k) => taille(u).then(o => { const e = $$('[data-p]', d)[k]; if (e) e.textContent = poids(o); }));
+  $('.choix', d).onclick = e => { const b = e.target.closest('[data-k]'); if (b) { d.close(); suite(L[b.dataset.k][0], L[b.dataset.k][1]); } };
+}
 export function proposer(v) {
   if (!peut()) return inviter(() => proposer(v));
   if (!aFichier(v)) return preparer(v);
-  const g = lire('saved', {})[v.id]?.dl || {};
-  const choix = [];
-  if (aVideo(v)) {
-    if (v.leger) choix.push(['video', brut(v.leger), 'Vidéo légère', 'Convient à un téléphone et économise vos mégas', 'video']);
-    choix.push(['video', brut(v.url), v.leger ? 'Vidéo nette' : 'Vidéo', 'Pour un grand écran', 'video']);
-  }
-  choix.push(['audio', adresse(v, 'audio'), 'Audio', 'S’écoute écran éteint, avec ou sans connexion', 'casque']);
-  const d = feuille(`<h2>Télécharger</h2><p class="doux">${esc(v.t)}</p><div class="choix">${choix.map(([t, , n, p, i], k) =>
-    `<button data-k="${k}">${icone(i)}<span><b>${n}</b><small>${p}</small></span><em data-p></em></button>`).join('')}</div>
-<p class="doux petit">Le fichier reste dans URHCFocus, dans votre bibliothèque, même sans connexion.</p>`);
-  choix.forEach(([, u], k) => taille(u).then(o => { const e = $$('[data-p]', d)[k]; if (e) e.textContent = poids(o); }));
-  $('.choix', d).onclick = e => {
-    const b = e.target.closest('[data-k]');
-    if (!b) return;
-    const [t, u] = choix[b.dataset.k];
-    d.close();
-    if (g[t] && brut(g[t].cle) === u) return dire('Déjà dans vos téléchargements.');
-    telecharger(v, t, u);
-  };
+  choisirFichier('Télécharger', v, 'Le fichier reste dans URHCFocus, dans « Mes téléchargements », même sans connexion.', (t, u) => {
+    const g = lire('saved', {})[v.id]?.dl || {};
+    g[t] && brut(g[t].cle) === u ? dire('Déjà dans vos téléchargements.') : telecharger(v, t, u);
+  });
 }
 
 /* ---------- Vidéos en préparation ----------
@@ -96,7 +97,7 @@ export function preparer(v, seul) {
   const deja = lire('voulues', {})[v.id], lancer = t => { mettreEnAttente(v, t); dire('C’est noté. Le téléchargement se lancera tout seul.', 'Voir', () => dispatchEvent(new CustomEvent('aller', { detail: 'bibliotheque.html' }))); };
   if (deja && deja.type !== 'vus') return dire('En préparation. Le téléchargement se lancera tout seul.');
   if (seul) return lancer(seul);
-  const d = feuille(`<h2>Télécharger</h2><p class="doux">${esc(v.t)}</p><div class="choix"><button data-t="video">${icone('video')}<span><b>Vidéo</b><small>Se regarde sans connexion</small></span></button><button data-t="audio">${icone('casque')}<span><b>Audio</b><small>S’écoute écran éteint</small></span></button></div><p class="doux petit">Cette vidéo passe d’abord en préparation. Elle arrivera toute seule dans votre bibliothèque.</p>`);
+  const d = feuille(`<h2>Télécharger</h2><p class="doux">${esc(v.t)}</p><div class="choix"><button data-t="video">${icone('video')}<span><b>Bonne qualité</b><small>Belle image</small></span></button><button data-t="leger">${icone('hors')}<span><b>Économiser mes données</b><small>Pour un petit téléphone</small></span></button><button data-t="audio">${icone('casque')}<span><b>Audio seulement</b><small>S’écoute écran éteint</small></span></button></div><p class="doux petit">Cette vidéo passe d’abord en préparation. Elle arrivera toute seule dans « Mes téléchargements ».</p>`);
   $('.choix', d).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { d.close(); lancer(b.dataset.t); } };
 }
 let guet, tours = 0;
@@ -114,7 +115,7 @@ export async function guetter() {
       if (!x || !aFichier(x)) continue;
       const y = { ...v, ...x, id: v.id, t: v.t, n: v.n, l: v.l }, t = type === 'audio' || !aVideo(y) ? 'audio' : 'video';
       oublierAttente(v.id);
-      if (type === 'vus') await garderVue(y, t, adresse(y, t, t === 'video' && leger() ? 'leger' : '')); else if (peut()) telecharger(y, t);
+      if (type === 'vus') await garderVue(y, t, adresse(y, t, t === 'video' && leger(v.id) ? 'leger' : '')); else if (peut()) telecharger(y, t, adresse(y, t, type === 'leger' ? 'leger' : ''));
     } catch { break; }
   }
   guet = setTimeout(guetter, tours < 20 ? 30e3 : 3e5);
@@ -204,21 +205,17 @@ export const tailleDe = v => Object.values(v.dl || {}).reduce((a, x) => a + (x.t
 export const limiter = () => faireDeLaPlace(0);
 
 /* Export : le fichier quitte la plateforme pour le téléphone ou l'ordinateur. */
-export async function exporter(v, type) {
-  if (!peut()) return inviter(() => exporter(v, type));
+export async function exporter(v, type, url) {
+  if (!peut()) return inviter(() => exporter(v, type, url));
   if (!aFichier(v)) return preparer(v);
-  if (!type && aVideo(v)) {
-    const d = feuille(`<h2>Exporter vers l’appareil</h2><p class="doux">${esc(v.t)}</p><div class="choix"><button data-t="video">${icone('video')}<span><b>Vidéo</b><small>Fichier à garder dans votre galerie</small></span></button><button data-t="audio">${icone('casque')}<span><b>Audio</b><small>Fichier à écouter dans votre lecteur de musique</small></span></button></div>`);
-    $('.choix', d).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { d.close(); exporter(v, b.dataset.t); } };
-    return;
-  }
-  type ??= 'audio';
+  if (!type && aVideo(v)) return choisirFichier('Exporter vers l’appareil', v, '', (t, u) => exporter(v, t, u));
+  type ??= 'audio'; url ??= adresse(v, type);
   dire('Préparation du fichier…');
   try {
-    const x = garde(v.id)[type], local = x && await chercher(x.cle);
-    const r = local || await fetch(adresse(v, type));
+    const g = garde(v.id)[type], x = g && (!navigator.onLine || brut(g.cle) === url) ? g : null, local = x && await chercher(x.cle);
+    const r = local || await fetch(url);
     if (!r.ok) throw Error();
-    const b = await r.blob(), ext = ((x?.cle || adresse(v, type)).match(/\.(\w{2,4})(?:\?|$)/) || [0, type === 'audio' ? 'mp3' : 'mp4'])[1];
+    const b = await r.blob(), ext = ((x?.cle || url).match(/\.(\w{2,4})(?:\?|$)/) || [0, type === 'audio' ? 'mp3' : 'mp4'])[1];
     const nom = v.t.replace(/[\\/:*?"<>|#\n]+/g, ' ').trim().slice(0, 80) + ' - URHCFocus.' + ext;
     const f = new File([b], nom, { type: b.type || (type === 'audio' ? 'audio/mpeg' : 'video/mp4') });
     /* iPhone ne sait pas enregistrer un lien : on passe par la feuille de partage. */

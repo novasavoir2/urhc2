@@ -17,6 +17,7 @@ export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 export const icone = (n, c = '') => `<svg class="ic ${c}" aria-hidden="true"><use href="icones.svg#${n}"/></svg>`;
 export const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const exact = n => (+n || 0).toLocaleString('fr-FR');
 export const nombre = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',').replace(',0', '') + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : (+n || 0).toLocaleString('fr-FR');
 export const duree = s => { s = Math.round(s || 0); const h = s / 3600 | 0, m = s % 3600 / 60 | 0, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 export const poids = o => !o ? '' : o > 1e9 ? (o / 1e9).toFixed(1).replace('.', ',') + ' Go' : o > 1e6 ? Math.round(o / 1e6) + ' Mo' : Math.max(1, Math.round(o / 1e3)) + ' Ko';
@@ -92,3 +93,20 @@ export function hasard(graine) {
   return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
 export const melanger = (L, r = Math.random) => { const a = [...L]; for (let i = a.length; i > 1;) { const j = r() * i-- | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* Quand on quitte l'application pendant une lecture que le téléphone n'annonce pas lui-même (la TV, YouTube),
+   un petit message reste dans la barre du haut : le toucher ramène ici. */
+const TAG = 'urhc-lecture';
+export const attente = { invite: false };
+export function autoriserBanniere() {
+  if (!window.Notification || !navigator.serviceWorker || Notification.permission !== 'default' || attente.invite || !matchMedia('(pointer:coarse)').matches || Date.now() < lire('notif', 0)) return;
+  ecrire('notif', Date.now() + 7 * 864e5);
+  Notification.requestPermission().catch(() => {});
+}
+export async function banniere(titre, texte, image) {
+  if (!window.Notification || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
+  const r = await navigator.serviceWorker.ready;
+  if (document.hidden) r.showNotification(titre, { body: texte, icon: image || 'icone-192.png', badge: 'badge.png', tag: TAG, silent: true, data: { url: location.href } }).catch(() => {});
+}
+const retirerBanniere = async () => { if (window.Notification?.permission !== 'granted') return; const r = await navigator.serviceWorker?.getRegistration(); (await r?.getNotifications({ tag: TAG }))?.forEach(n => n.close()); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) retirerBanniere().catch(() => {}); });

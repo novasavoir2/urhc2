@@ -1,8 +1,9 @@
 /* URHCFocus : navigation sans rechargement, pages, accueil qui change, musique d'ambiance. */
-import { addDoc, collection, getDocs, query, where } from './firebase.js';
-import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, quand, whatsapp, courriel, confirmer, norm, muette } from './base.js';
-import { CFG, enVue, enDirect, bientot, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
+import { addDoc, collection, doc, getDoc, getDocs, query, where } from './firebase.js';
+import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, quand, whatsapp, courriel, confirmer, norm, muette, attente } from './base.js';
+import { CFG, enVue, enDirect, bientot, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, compteurs, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
 import { ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause, repetition, repeter, melange } from './lecteur.js';
+import { embellir, qualite } from './image.js';
 import { pourVous, connait, profil } from './gouts.js';
 import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde, attendues, oublierAttente, guetter } from './horsligne.js';
 import { MOI, compte, suivre, rang, NOMS, rattacher, noterEnvoi, carteCle, actualiser } from './soutien.js';
@@ -34,7 +35,9 @@ $('#snd').onclick = () => {
 };
 
 /* ------------------------------------------------------------------ Navigation */
-const PAGES = ['index', 'tv', 'eglise', 'medias', 'fondation', 'soutenir', 'contact', 'actualites', 'bibliotheque', 'apropos', 'compte'];
+const PAGES = ['index', 'tv', 'eglise', 'medias', 'fondation', 'soutenir', 'contact', 'actualites', 'bibliotheque', 'partenaires', 'apropos', 'compte'];
+/* Un « j’aime » ou une vue de plus se voit aussitôt sur toutes les cartes de la page. */
+addEventListener('compte', e => { const v = TOUT.find(x => x.id === e.detail); if (v) for (const c of document.querySelectorAll(`.v[data-id="${CSS.escape(v.id)}"] .cpt`)) c.innerHTML = compteurs(v); });
 const nomDe = u => { const n = new URL(u, location).pathname.split('/').pop().replace('.html', ''); return n || 'index'; };
 let quitter = () => {}, actuelle = location.pathname + location.search, tour = 0;
 const interne = a => a && a.origin === location.origin && !a.target && !a.hasAttribute('download') && PAGES.includes(nomDe(a.href));
@@ -299,7 +302,7 @@ const PAGE = {
       vues: () => { const W = lire('vus', {}), S = lire('saved', {}), H = historique().map(h => t(h.id) || W[h.id] || S[h.id]).filter(Boolean); return [...H, ...dejaVues().filter(v => !H.some(x => x.id === v.id))]; },
       fav: () => lire('fav', []).map(i => t(i) || lire('saved', {})[i] || lire('vus', {})[i]).filter(Boolean)
     };
-    const ligne = v => { const g = garde(v.id), la = Object.keys(g), s = la.length || aFichier(v), h = historique().find(x => x.id === v.id), a = h?.d ? Math.min(100, h.t / h.d * 100) : 0, im = vignette(v); return `<article class="v rang dl${la.length ? '' : ' loin'}${s ? '' : ' seul'}" data-id="${esc(v.id)}"><a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" src="${esc(im)}" alt="" width="320" height="180">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span><span class="lib"><b>${esc(v.t)}</b><small>${la.length ? `${icone(g.video ? 'video' : 'casque', 'mini-ic')} ${poids(la.reduce((n, k) => n + (g[k].taille || 0), 0)) || 'Sur l’appareil'}` : esc(sous(v))}</small></span></a>${s ? `<button class="rond ec" aria-label="Écouter">${icone('casque')}</button>` : ''}<button class="rond points" aria-label="Options">${icone('points')}</button></article>`; };
+    const ligne = v => { const g = garde(v.id), la = Object.keys(g), s = la.length || aFichier(v), h = historique().find(x => x.id === v.id), a = h?.d ? Math.min(100, h.t / h.d * 100) : 0, im = vignette(v); return `<article class="v rang dl${la.length ? '' : ' loin'}${s ? '' : ' seul'}" data-id="${esc(v.id)}"><a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" src="${esc(im)}" alt="" width="320" height="180">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span><span class="lib"><b>${esc(v.t)}</b>${la.length || sous(v) ? `<small>${la.length ? `${icone(g.video ? 'video' : 'casque', 'mini-ic')} ${poids(la.reduce((n, k) => n + (g[k].taille || 0), 0)) || 'Sur l’appareil'}` : esc(sous(v))}</small>` : ''}</span></a>${s ? `<button class="rond ec" aria-label="Écouter">${icone('casque')}</button>` : ''}<button class="rond points" aria-label="Options">${icone('points')}</button></article>`; };
     const tracer = async () => {
       L = listes[o]();
       $$('.onglets-b button', m).forEach(b => { b.setAttribute('aria-pressed', b.dataset.o === o); $('em', b).textContent = listes[b.dataset.o]().length || ''; });
@@ -346,7 +349,8 @@ const PAGE = {
     moi(); const fin = suivre(moi);
     const g = $('#garder', m), li = $('#limite', m), q = $('#leger', m), ec = $('#ecran', m), gr = $('#grand', m);
     g.checked = lire('garder', true); g.onchange = () => ecrire('garder', g.checked);
-    q.checked = lire('leger', true); q.onchange = () => ecrire('leger', q.checked);
+    q.value = qualite(); q.onchange = () => { ecrire('qual', q.value); ecrire('qv', {}); };
+    const ne = $('#net', m); ne.checked = lire('net', true); ne.onchange = () => { ecrire('net', ne.checked); embellir(); };
     ec.checked = lire('ecran', true); ec.onchange = () => ecrire('ecran', ec.checked);
     gr.checked = localStorage.getItem('grand') === '1'; gr.onchange = () => { localStorage.setItem('grand', gr.checked ? '1' : '0'); document.documentElement.classList.toggle('grand', gr.checked); };
     li.value = lire('limite', 500); li.onchange = async () => { ecrire('limite', +li.value); await limiter(); tracer(); };
@@ -355,6 +359,17 @@ const PAGE = {
     videosDeSuite(); tracer(); videos().then(tracer).catch(() => {});
     bus.addEventListener('etat', maj); addEventListener('media-fini', maj); addEventListener('favoris', maj);
     return () => { fin(); bus.removeEventListener('etat', maj); removeEventListener('media-fini', maj); removeEventListener('favoris', maj); };
+  },
+
+  /* L'ordre est celui que l'administration a donné. */
+  partenaires(m) {
+    const tracer = L => {
+      const B = $('#lp', m), i = n => esc((n.match(/\p{L}/gu) || ['U'])[0].toUpperCase());
+      if (!L.length) return B.innerHTML = '<p class="rien">Les premiers noms arrivent bientôt.</p>';
+      mur(B, L, x => `<figure class="arche-p">${x.i ? `<img loading="lazy" src="${esc(x.i)}" alt="" width="300" height="360">` : `<i aria-hidden="true">${i(x.n)}</i>`}<figcaption>${esc(x.n)}</figcaption></figure>`, 12);
+    };
+    const c = lire('c:part', []); if (c.length) tracer(c);
+    getDoc(doc(db, 'settings', 'partenaires')).then(s => { const L = s.data()?.L || []; ecrire('c:part', L); if (m.isConnected) tracer(L); }).catch(() => c.length || tracer([]));
   },
 
   actualites(m) {
@@ -441,7 +456,7 @@ const ios = /iphone|ipad/i.test(navigator.userAgent) || navigator.platform === '
 const installee = () => dejaLa || matchMedia('(display-mode:standalone)').matches || navigator.standalone;
 async function demanderInstallation() {
   if (invite) {
-    const e = invite; invite = null; $('#inst')?.remove();
+    const e = invite; invite = null; attente.invite = false; $('#inst')?.remove();
     try { e.prompt(); const r = await e.userChoice; ecrire('inst-auto', Date.now() + (r.outcome === 'accepted' ? 365 : 2) * 864e5); } catch { invite = e; }
     return installer();
   }
@@ -458,7 +473,7 @@ function installer() {
   $('[data-non]', b).onclick = () => { sessionStorage.noinst = 1; b.remove(); };
   $('[data-oui]', b).onclick = demanderInstallation;
 }
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); invite = e; installer(); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); invite = e; attente.invite = true; installer(); });
 addEventListener('click', e => { if (invite && Date.now() > +lire('inst-auto', 0) && !sessionStorage.noinst && !e.target.closest('#inst,.inst-m')) demanderInstallation(); }, true);
 addEventListener('appinstalled', () => { invite = null; dejaLa = true; installer(); dire('URHCFocus est installée sur votre appareil.'); });
 navigator.getInstalledRelatedApps?.().then(L => { if (L.length) { dejaLa = true; installer(); } }).catch(() => {});

@@ -31,11 +31,11 @@ const poidsDe = f => { try { return fs.statSync(f).size; } catch { return 0; } }
 const mo = o => (o / 1e6).toFixed(o < 1e7 ? 1 : 0).replace('.', ',') + ' Mo';
 
 /* ---------- Programmes ---------- */
-function lancer(prog, args) {
+function lancer(prog, args, max = 2e5) {
   return new Promise(ok => {
     const p = spawn(prog, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let sortie = '', erreur = '';
-    p.stdout.on('data', x => { sortie = (sortie + x).slice(-2e5); });
+    p.stdout.on('data', x => { sortie = (sortie + x).slice(-max); });
     p.stderr.on('data', x => { erreur = (erreur + x).slice(-6000); });
     p.on('error', e => ok({ code: -1, sortie, erreur: e.message }));
     p.on('close', code => ok({ code, sortie, erreur }));
@@ -49,21 +49,34 @@ async function sonder(f) {
   } catch { return null; }
 }
 
-/* ---------- Une vidéo légère de moins de 95 Mo, et un audio MP3 ---------- */
+/* Le petit côté de l'image, qu'elle soit couchée ou debout. */
+const taille = h => `scale='if(gt(iw,ih),-2,${h})':'if(gt(iw,ih),${h},-2)':flags=lanczos`;
+const x264 = (crf, max, ips) => ['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'main', '-pix_fmt', 'yuv420p', '-crf', crf, '-maxrate', max + 'k', '-bufsize', max * 2 + 'k', '-fpsmax', ips];
+/* La version économique, pour choisir sa qualité au téléchargement. Inutile si elle n'est pas plus légère. */
+async function reduire(de, vers) {
+  const essai = vers + '.essai.mp4';
+  const l = await lancer('ffmpeg', ['-y', '-v', 'error', '-i', de, '-vf', taille(240), ...x264('29', 190, '25'), '-c:a', 'aac', '-b:a', '40k', '-ac', '1', '-movflags', '+faststart', essai]);
+  if (!l.code && poidsDe(essai) < poidsDe(de) * .75) fs.renameSync(essai, vers);
+}
+
+/* ---------- Une belle vidéo de moins de 95 Mo, une légère si elle pèse, et un audio MP3 ---------- */
 async function alleger(source) {
   const i = await sonder(source);
   if (!i?.s) throw Error('fichier illisible');
-  const mp4 = path.join(COURS, 'sortie.mp4'), mp3 = path.join(COURS, 'sortie.mp3');
-  const total = LIMITE * 8 / i.s / 1000, son = total < 170 ? 40 : 64, image = Math.min(340, Math.floor(total - son - 8));
+  const mp4 = path.join(COURS, 'sortie.mp4'), petit = path.join(COURS, 'sortie-l.mp4'), mp3 = path.join(COURS, 'sortie.mp3');
+  const total = LIMITE * 8 / i.s / 1000, son = total < 170 ? 40 : 64, image = Math.min(850, Math.floor(total - son - 8));
+  let h = 0;
   if (i.video) {
-    const o = poidsDe(source), copie = i.video.codec === 'h264' && i.video.pix === 'yuv420p' && i.video.h <= 480 && o < LIMITE * .97 && o * 8 / i.s < 450e3;
+    const o = poidsDe(source), copie = i.video.codec === 'h264' && i.video.pix === 'yuv420p' && i.video.h >= 440 && i.video.h <= 540 && o < LIMITE * .97 && o * 8 / i.s < 950e3;
     if (!copie && image < 70) dire('  Très longue : gardée en audio.');
     else {
-      const h = image < 150 ? 240 : 360;
-      const a = copie ? ['-c:v', 'copy'] : ['-vf', `scale=-2:'min(${h},ih)'`, '-r', image < 150 ? '20' : '25', '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'main', '-pix_fmt', 'yuv420p', '-crf', '27', '-maxrate', image + 'k', '-bufsize', image * 2 + 'k'];
-      const r = await lancer('ffmpeg', ['-y', '-v', 'error', '-i', source, '-map', '0:v:0', '-map', '0:a:0?', ...a, '-c:a', 'aac', '-b:a', son + 'k', '-ac', son < 64 ? '1' : '2', '-movflags', '+faststart', mp4]);
+      h = copie ? 480 : image < 150 ? 240 : image < 330 ? 360 : 480;
+      /* Une image d'origine petite ou floue est nettoyée, agrandie, puis ses contours et ses couleurs sont renforcés. */
+      const floue = i.video.h < 440 && h > 240, f = floue ? `hqdn3d=1.5:1.5:4:4,${taille(h)},unsharp=5:5:0.8:5:5:0,eq=contrast=1.04:saturation=1.08` : taille(h);
+      const r = await lancer('ffmpeg', ['-y', '-v', 'error', '-i', source, '-map', '0:v:0', '-map', '0:a:0?', ...(copie ? ['-c:v', 'copy'] : ['-vf', f, ...x264('24', image, image < 150 ? '20' : '30')]), '-c:a', 'aac', '-b:a', son + 'k', '-ac', son < 64 ? '1' : '2', '-movflags', '+faststart', mp4]);
       if (r.code || !poidsDe(mp4)) throw Error('allègement : ' + r.erreur.trim().split('\n').pop());
       if (poidsDe(mp4) > 1e8) fs.rmSync(mp4);
+      else if (poidsDe(mp4) > 5e6 && h > 240) await reduire(mp4, petit);
     }
   }
   if (i.son) {
@@ -71,7 +84,8 @@ async function alleger(source) {
     const r = await lancer('ffmpeg', ['-y', '-v', 'error', '-i', source, '-vn', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', b + 'k', mp3]);
     if (r.code || !poidsDe(mp3)) throw Error('audio : ' + r.erreur.trim().split('\n').pop());
   }
-  return { mp4: poidsDe(mp4) ? mp4 : '', mp3: poidsDe(mp3) ? mp3 : '', s: Math.round(i.s) };
+  const la = f => poidsDe(f) ? f : '';
+  return { mp4: la(mp4), petit: la(petit), mp3: la(mp3), h, s: Math.round(i.s) };
 }
 
 /* ---------- Le site ---------- */
@@ -131,7 +145,7 @@ const nettoyer = () => { for (const f of fs.readdirSync(COURS)) fs.rmSync(path.j
 async function prendre(v) {
   if (!fs.readdirSync(COURS).some(f => f.startsWith(v.id))) nettoyer();
   const r = await lancer('yt-dlp', ['--ignore-config', '--no-playlist', '--no-warnings', '--quiet', '--continue', '--retries', '10', '--fragment-retries', '10', '--socket-timeout', '30', '--windows-filenames', ...(process.versions.deno ? [] : ['--js-runtimes', 'node']),
-    '-f', 'bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/b[height<=360][ext=mp4]/bv*[height<=480]+ba/b[height<=480]/bv*+ba/b', '--merge-output-format', 'mkv', '-o', path.join(COURS, '%(id)s.%(ext)s'), '--', 'https://www.youtube.com/watch?v=' + v.id]);
+    '-f', 'bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b', '-S', 'res:480', '--merge-output-format', 'mkv', '-o', path.join(COURS, '%(id)s.%(ext)s'), '--', 'https://www.youtube.com/watch?v=' + v.id]);
   const f = fs.readdirSync(COURS).find(x => x.startsWith(v.id + '.') && /\.(mp4|mkv|webm|m4a)$/.test(x) && !/\.f\d+\./.test(x));
   if (!r.code && f) return path.join(COURS, f);
   const e = r.erreur;
@@ -147,7 +161,7 @@ async function signaler(o, force) {
   derniere = o;
   if (!force && Date.now() - signe < 4 * 6e4) return;
   signe = Date.now();
-  await ecrireDoc('settings/outil', { t: signe, ...o }).catch(() => {});
+  await ecrireDoc('settings/outil', { t: signe, v: 2, ...o }).catch(() => {});
 }
 const enMarche = () => Date.now() - (+lireJson(VERROU, 0) || 0) < 45e3;
 async function verifier() {
@@ -159,29 +173,126 @@ const aFichier = v => v.url || v.audio, permise = v => cfg.recupTout || cfg.recu
 const mots = t => ' ' + String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
 const retiree = v => v.hidden || ` ${masques.ids || ''} ${masques.sup || ''} `.includes(` ${v.id} `) || cfg.hiddenCh?.includes(v.c) || (cfg.hiddenMots || []).some(w => mots(v.t).includes(mots(w)));
 const aFaire = v => v && /^[\w-]{11}$/.test(v.id) && !retiree(v) && !aFichier(v) && !v.indispo && Date.now() > (etat[v.id]?.apres || 0) && permise(v);
-const appliquer = P => { for (const [id, t] of Object.entries(P)) { const v = V.get(id); if (!v) continue; const [u, a, , p] = String(t).split('|'); if (t === '!') v.indispo = 1; else Object.assign(v, { url: u, audio: a, poids: +p || 0 }); } };
+const appliquer = P => { for (const [id, t] of Object.entries(P)) { const v = V.get(id); if (!v) continue; const [u, a, l, p] = String(t).split('|'); if (t === '!') v.indispo = 1; else Object.assign(v, { url: u, audio: a, leger: l, poids: +p || 0, pret: 1 }); } };
 async function lireCatalogue() {
   const r = await fetch(SITE + 'videos.js'); if (!r.ok) throw Error('catalogue introuvable');
   const s = await r.text(), M = new Map(JSON.parse(s.slice(s.indexOf('['), s.lastIndexOf(']') + 1)).map(v => [v.id, v]));
-  const [C, S, P] = await Promise.all([lister('videos'), lister('stats'), lireDoc('settings/prets')]);
+  const [C, S, P, A] = await Promise.all([lister('videos'), lister('stats'), lireDoc('settings/prets'), lireDoc('settings/ajouts')]);
+  for (const [id, t] of Object.entries(A)) if (!M.has(id)) { const x = JSON.parse(t); M.set(id, { id, t: x[0], c: x[1], d: x[2], s: +x[3] || 0, n: +x[4] || 0, l: +x[5] || 0, u: +x[6] || 0 }); }
   for (const [id, x] of C) M.set(id, { ...M.get(id), ...x, id });
   for (const v of M.values()) v.vues = (v.n || 0) + (S.get(v.id)?.views || 0);
   V = M; appliquer(P); vu = Date.now();
   /* Les compteurs de vues, réunis en une seule fiche : le site s'ouvre plus vite. */
-  await ecrireDoc('settings/vues', { _t: vu, ...Object.fromEntries([...S].map(([id, x]) => [id, `${x.views || 0},${x.likes || 0}`])) }, true).catch(() => {});
+  await compteurs(S);
 }
+let comptes = 0;
+async function compteurs(S) { S ??= await lister('stats'); comptes = Date.now(); await ecrireDoc('settings/vues', { _t: comptes, ...Object.fromEntries([...S].map(([id, x]) => [id, `${x.views || 0},${x.likes || 0}`])) }, true).catch(() => {}); }
 async function lireReglages() { cfg = await lireDoc('settings/site'); if (cfg.maj !== maj) { masques = await lireDoc('settings/masques'); maj = cfg.maj; } }
 async function finir(id) { for (const m of D.get(id)?.ids || []) await effacer('messages/' + m).catch(() => {}); D.delete(id); }
+
+/* ---------- Les nouvelles vidéos publiées au nom de l'URHC ---------- */
+const CHAINES = `UCblM53QXBjK6GDtxwD2gysg UC-xmt9zhnwFXVnYLyZFs9Cg UCRpMMeEr7fiLxJRSn6imegg UCh38CcIZzZog8VIcwc4-AIw UCzvO8tshLtQcluPWYVe54vg UCTTZsZGESnL_qAn6yBlPyoA UCRWfT6-9__9jg8Hk5FjqikA UC7-j4PfABUjgwpEQyE91R6Q UCxMCdvMkOcRzAPLz9x-uVjA UCEIyrG0TeR4vmu0cG2gcGQw UCG7exDzEfwYoTAWBltyXVQQ UCdDPFzc2Txhj2EVPm_tEeXA UClBvYqXWXgpaX8nnWjJhFaw UCs6BVVJdSrnKRBxfVPCFq5g UCwATYt7illiqgDN_nulCHjw UCZm5QnLzwRnRtfkeuM1MwHw UCSy-m0buE67SW5yeEd6z6GQ UCajGEIuBFHbH-bhsuMaqeog UCoVciAHwxCHl4XA_Zspvf3A UCyZTxR1tSRQozcDuBpsIHLg UCQt34pPZ5SBCgCWTNj_ImoQ UC8m40744Uz5ySRjWc1om6UQ UCGx_CII3XIn8Ts9xb4tcA4g UCsfxo86Yox0yJoVJjjCv2RQ UC1cBD1346HfAtZFEkg_y7GA UCys2pwaOAGq1H_eBicHGk0w UC5yM5PMMN7_iGlQe1hTgKMg UCdw7MQEH3AiwnncsvYPma-g UCpRpYotFSJ3mmLkZqJfJNLQ UC3ZcXM7GnYLzLUD3zBjCANA UCRWj_Vm-WclR4lKOBv1DJpw UCAII2pchT-LCQa14AeMoWkA UCJcFopnCnUHfnweBboEt1jw UC2oYpsWrFFURmTmTdiS5Fdg UCDkxFUtqF00Zv4xottqcM1A UC8RKZq7Y96esb2s8mwcJWag UCk6TCo4U41VbH6xoQWhmJSA UCa1yGovPTldsZ7sCxIMZQLw UCxkpUavEJ9vzovQbGny5IMQ UC3L8JNCKCC_GYHPPz4N_bhA UCN2bA6GQAKE5gAJzBlQroUA`.split(/\s+/);
+const MOTS = ['URHC', 'URHC Bénin', 'URHC chorale', 'URHC adoration', 'URHC folklore', 'URHC cantique', 'URHC prédication', 'URHC convention', 'URHC témoignage', 'Union Renaissance d’Hommes en Christ'];
+const cite = t => /urhc|renaissance d ?hommes? en christ/.test(mots(t));
+function classer(t) {
+  const x = mots(t), a = r => r.test(x);
+  return [a(/temoign/) ? 'Témoignage' : a(/convention/) ? 'Convention' : a(/adoration/) ? 'Adoration' : a(/louange/) ? 'Louange' : a(/predicat|enseignement|message|sermon|etude biblique/) ? 'Prédication' : a(/animation/) ? 'Animation' : a(/chant|chorale|cantique|folklore|akpa ?kpa|han /) ? 'Chants' : 'Autres', a(/folklore|akpa ?kpa/) ? 'Folklore' : a(/chorale/) ? 'Chorale' : a(/cantique/) ? 'Cantique' : '', '', ''];
+}
+const yt = (args, max) => lancer('yt-dlp', ['--ignore-config', '--no-warnings', '--quiet', '--ignore-errors', '--socket-timeout', '30', ...(process.versions.deno ? [] : ['--js-runtimes', 'node']), ...args], max);
+const resultats = (q, periode) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=${periode}`;
+/* Les informations de ces vidéos, dix à la fois. */
+async function details(N, suite) {
+  for (let k = 0; k < N.length; k += 10) {
+    fs.writeFileSync(VERROU, String(Date.now()));
+    if (k) dire(`  ${k} sur ${N.length}`);
+    const r = await yt(['--skip-download', '--ignore-no-formats-error', '--extractor-args', 'youtube:skip=hls,dash,translated_subs', '--print', '%(.{id,title,channel,upload_date,duration,view_count,like_count,description,tags,availability})j', '--', ...N.slice(k, k + 10).map(i => 'https://www.youtube.com/watch?v=' + i)], 4e6);
+    if (/not a bot|HTTP Error 429/i.test(r.erreur)) return dire('  YouTube demande d’attendre un peu : la suite plus tard.');
+    for (const l of r.sortie.split('\n')) { let x; try { x = JSON.parse(l); } catch { continue; } suite(x); }
+  }
+}
+/* Vues et j'aime de YouTube : d'abord les vidéos montrées en premier, puis les autres de l'URHC à tour de rôle. */
+async function releverYouTube() {
+  const mem = etat._cherche, lu = mem.lu ||= {}, tete = new Set([cfg.homeIds, cfg.medIds, cfg.tvIds].flat().filter(Boolean)), R = {};
+  const L = [...V.values()].filter(v => /^[\w-]{11}$/.test(v.id) && !retiree(v) && !v.indispo && (+v.u === 1 || tete.has(v.id))).sort((a, b) => (lu[a.id] || 0) - (lu[b.id] || 0) || tete.has(b.id) - tete.has(a.id) || b.vues - a.vues).slice(0, 60);
+  dire('Mise à jour des vues et des j’aime de YouTube…');
+  await details(L.map(v => v.id), x => { if (x.view_count != null) R[x.id] = `${x.view_count},${x.like_count || 0}`; });
+  for (const v of L) lu[v.id] = Date.now();
+  const n = Object.keys(R).length, E = Object.entries(R);
+  for (let k = 0; k < n; k += 40) await ecrireDoc('settings/youtube', Object.fromEntries(E.slice(k, k + 40)));
+  garder(); dire(`  ${n} vidéos à jour.`);
+}
+async function chercherNouvelles() {
+  const t = Date.now(), mem = etat._cherche ||= { vues: [] };
+  dire('\nRecherche des nouvelles vidéos sur YouTube…');
+  await signaler({ etat: 'travail', titre: 'Recherche de nouvelles vidéos', reste: derniere.reste }, true);
+  const fin = async o => { mem.t = t; garder(); await ecrireDoc('settings/outil', { v: 2, rt: Date.now(), rn: 0, re: '', ...o }).catch(() => {}); };
+  /* Deux listes : ce que publient les chaînes connues, et ce que YouTube trouve cette semaine, ce mois-ci, puis en tout. */
+  const R = await Promise.all([
+    yt(['--flat-playlist', '--playlist-end', '25', '--print', '%(id)s\t%(title)s', '--', ...CHAINES.map(c => 'https://www.youtube.com/channel/' + c)], 2e6),
+    yt(['--flat-playlist', '--playlist-end', '40', '--print', '%(id)s\t%(title)s', '--', ...MOTS.flatMap(m => [resultats(m, 'EgQIBBAB'), resultats(m, 'EgIQAQ%253D%253D')])], 2e6)
+  ]);
+  const vues = new Set(mem.vues), titres = new Map(R.flatMap(r => r.sortie.split(/\r?\n/)).map(l => l.split('\t')).filter(x => /^[\w-]{11}$/.test(x[0]))), I = [...titres.keys()];
+  if (!I.length) { const e = R.map(r => r.erreur).join(' '); dire('  La recherche n’a rien rendu.'); return fin({ re: /not a bot|429/i.test(e) ? 'YouTube demande d’attendre un peu. Nouvel essai demain.' : 'YouTube n’a pas répondu. Nouvel essai demain.' }); }
+  /* Celles dont le titre cite l'URHC passent en premier. S'il en reste, la suite vient deux heures plus tard. */
+  const inconnues = I.filter(i => !V.has(i) && !vues.has(i)), N = [...inconnues.filter(i => cite(titres.get(i) || '')), ...inconnues.filter(i => !cite(titres.get(i) || ''))].slice(0, 90), T = {};
+  const serie = mem.suite && !((+cfg.chercheLe || 0) > (mem.t || 0)) ? mem.rn || 0 : 0;
+  dire(`  ${I.length} vidéos vues, ${inconnues.length} inconnues, ${N.length} à regarder de près.`);
+  await details(N, x => {
+    mem.vues.push(x.id);
+    if (!x.title || x.availability && x.availability !== 'public' || !cite([x.title, x.channel, x.description, ...(x.tags || [])].join(' '))) return;
+    const d = String(x.upload_date || ''), titre = x.title.replace(/#[^\s#]+/g, ' ').replace(/\s+/g, ' ').trim() || x.title;
+    T[x.id] = JSON.stringify([titre.slice(0, 180), x.channel || 'YouTube', d.length === 8 ? `${d.slice(6)}/${d.slice(4, 6)}/${d.slice(0, 4)}` : new Date().toLocaleDateString('fr-FR'), Math.round(x.duration || 0), x.view_count || 0, x.like_count || 0, 1, ...classer(x.title)]);
+  });
+  mem.vues = mem.vues.slice(-6000);
+  const n = Object.keys(T).length;
+  /* Par paquets : l'adresse de la demande reste courte. */
+  for (let k = 0; k < n; k += 40) await ecrireDoc('settings/ajouts', Object.fromEntries(Object.entries(T).slice(k, k + 40)));
+  if (n) { await ecrireDoc('settings/site', { maj: Date.now() }); vu = 0; }
+  dire(`  ${n} nouvelle${n > 1 ? 's' : ''} vidéo${n > 1 ? 's' : ''} ajoutée${n > 1 ? 's' : ''} au site.`);
+  mem.suite = inconnues.length > N.length; mem.rn = serie + n;
+  await fin({ rn: mem.rn });
+  if (!mem.suite) await releverYouTube();
+}
+const rechercheVoulue = () => { const { t = 0, suite } = etat._cherche || {}; return (+cfg.chercheLe || 0) > t || Date.now() - t > (suite ? 72e5 : 864e5); };
+/* Pendant les attentes longues, une recherche demandée passe quand même. */
+async function patienter(s) {
+  for (const f = Date.now() + s * 1000 * PAUSE; Date.now() < f;) { await attendre(Math.min(60, s)); try { const a = cfg.chercheLe; await lireReglages(); if (cfg.chercheLe !== a && rechercheVoulue()) await chercherNouvelles(); } catch { /* réseau absent */ } }
+}
+/* Le site a une version plus récente de ce programme ? On s'arrête, et travail.cmd repart avec elle. */
+let neuve = Date.now();
+async function aJour() {
+  if (Date.now() - neuve < 3 * 36e5) return true;
+  neuve = Date.now();
+  try { const r = await fetch(SITE + 'outil-videos.mjs', { cache: 'no-store' }), t = await r.text(), n = x => x.replace(/\r/g, ''); return !r.ok || !t.includes('URHCFocus') || n(t) === n(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')); } catch { return true; }
+}
 
 /* Une vidéo, du début à la fin. */
 async function traiter(v) {
   dire('\n' + v.t);
-  const x = await alleger(await prendre(v)), p = poidsDe(x.mp4) + poidsDe(x.mp3);
+  const x = await alleger(await prendre(v)), p = poidsDe(x.mp4) + poidsDe(x.petit) + poidsDe(x.mp3);
   if (!x.mp4 && !x.mp3) throw Error('rien à lire dans ce fichier');
-  dire(`  Envoi : ${[x.mp4 && 'vidéo ' + mo(poidsDe(x.mp4)), x.mp3 && 'audio ' + mo(poidsDe(x.mp3))].filter(Boolean).join(', ')}`);
-  const url = x.mp4 && await televerser(x.mp4), audio = x.mp3 && await televerser(x.mp3);
-  await ecrireDoc('settings/prets', { [v.id]: [url, audio, '', p, v.s || x.s].map(y => String(y || '').replace(PREFIXE, '')).join('|') });
-  Object.assign(v, { url, audio, poids: p }); delete etat[v.id]; garder(); nettoyer(); await finir(v.id);
+  dire(`  Envoi : ${[x.mp4 && `vidéo ${x.h}p ` + mo(poidsDe(x.mp4)), x.petit && 'vidéo légère ' + mo(poidsDe(x.petit)), x.mp3 && 'audio ' + mo(poidsDe(x.mp3))].filter(Boolean).join(', ')}`);
+  const url = x.mp4 && await televerser(x.mp4), leger = x.petit && await televerser(x.petit), audio = x.mp3 && await televerser(x.mp3);
+  await ecrireDoc('settings/prets', { [v.id]: [url, audio, leger, p, v.s || x.s, x.h].map(y => String(y || '').replace(PREFIXE, '')).join('|') });
+  Object.assign(v, { url, audio, leger, poids: p, pret: 1 }); delete etat[v.id]; garder(); nettoyer(); await finir(v.id);
+}
+/* Une vidéo déjà en ligne n'a qu'une qualité : on lui ajoute la version économique, sans rien reprendre sur YouTube. */
+async function completer() {
+  const faites = etat._completes ||= [], v = [...V.values()].find(v => v.pret && v.url && !v.leger && v.poids > 6e6 && !faites.includes(v.id) && !retiree(v));
+  if (!v) return false;
+  faites.push(v.id); garder(); dire('\nVersion économique : ' + v.t); nettoyer();
+  const de = path.join(COURS, 'enligne.mp4'), vers = path.join(COURS, 'sortie-l.mp4'), u = v.url.startsWith('http') ? v.url : PREFIXE + 'fl_original/' + v.url;
+  try {
+    const r = await fetch(u); if (!r.ok) throw Error('fichier injoignable');
+    fs.writeFileSync(de, Buffer.from(await r.arrayBuffer()));
+    const i = await sonder(de); await reduire(de, vers);
+    if (!i?.video || !poidsDe(vers)) return true;
+    const p = poidsDe(vers), leger = (await televerser(vers)).replace(PREFIXE, ''), x = String((await lireDoc('settings/prets'))[v.id] || '').split('|');
+    if (x[0] !== v.url) return true;
+    x[2] = leger; x[3] = (+x[3] || 0) + p; x[4] ||= ''; x[5] ||= i.video.h || '';
+    await ecrireDoc('settings/prets', { [v.id]: x.join('|') }); Object.assign(v, { leger, poids: x[3] }); dire('  En ligne, ' + mo(p));
+  } catch (e) { dire('  Plus tard : ' + e.message); } finally { nettoyer(); }
+  return true;
 }
 /* Range l'échec : attendre, vidéo retirée, ou nouvel essai plus tard. Rend vrai s'il faut faire une pause. */
 async function echec(v, e) {
@@ -204,6 +315,9 @@ async function travailler() {
     try {
       if (Date.now() - vu > 6 * 36e5) await lireCatalogue();
       await lireReglages();
+      if (!await aJour()) { dire('Nouvelle version du programme : redémarrage.'); break; }
+      if (rechercheVoulue()) { await chercherNouvelles(); if (!vu) await lireCatalogue(); }
+      if (Date.now() - comptes > 72e5) await compteurs();
       if (cfg.outilPause) { await signaler({ etat: 'arret', titre: '', reste: 0 }); await attendre(60); continue; }
       for (const d of await demandes(dernier)) { const x = D.get(d.video) || D.set(d.video, { n: 0, ids: new Set() }).get(d.video); if (!x.ids.has(d._)) { x.ids.add(d._); x.n++; } dernier = Math.max(dernier, d.date || 0); }
       for (const id of [...D.keys()]) if (V.get(id) && (aFichier(V.get(id)) || V.get(id).indispo)) await finir(id);
@@ -216,16 +330,16 @@ async function travailler() {
       const rang = v => (+v.u === 1 ? 0 : 4) + (v.s > 1800 ? 2 : v.s > 900 ? 1 : 0), demandee = L.length > 0;
       if (!demandee && !cfg.recupChoix) L = [...V.values()].filter(aFaire).sort((a, b) => rang(a) - rang(b) || b.vues - a.vues);
       const plein = occupe > max * (demandee ? 1 : .85);
-      if (!L.length || plein) { await signaler({ etat: L.length ? 'plein' : 'attente', titre: '', reste: L.length }); await attendre(60); continue; }
+      if (!L.length || plein) { await signaler({ etat: L.length ? 'plein' : 'attente', titre: '', reste: L.length }); if (L.length || !await completer()) await attendre(60); continue; }
       const v = L[0];
       await signaler({ etat: 'travail', titre: v.t.slice(0, 120), reste: L.length }, true);
       try {
         appliquer(await lireDoc('settings/prets')); if (aFichier(v)) { await finir(v.id); continue; }
         await traiter(v); pauses = rates = 0;
-        dire(`  En ligne. Encore ${L.length - 1}.`);
+        dire(`  En ligne. Encore ${L.length - 1}.`); await completer();
         await attendre(5 + Math.random() * 10);
       } catch (e) {
-        if (await echec(v, e)) { pauses++; dire('  YouTube demande d’attendre un peu. Reprise automatique.'); await signaler({ etat: 'pause', titre: '', reste: L.length }, true); await attendre(Math.min(3600, 600 * pauses)); continue; }
+        if (await echec(v, e)) { pauses++; dire('  YouTube demande d’attendre un peu. Reprise automatique.'); await signaler({ etat: 'pause', titre: '', reste: L.length }, true); await patienter(Math.min(3600, 600 * pauses)); continue; }
         /* Trois échecs de suite : YouTube a sans doute changé quelque chose, on prend la dernière version. */
         if (e.message !== 'ABSENTE' && ++rates > 2 && Date.now() - majOutil > 6 * 36e5) { majOutil = Date.now(); rates = 0; dire('  Mise à jour…'); await lancer('yt-dlp', ['--update-to', 'nightly']); }
         await attendre(20);

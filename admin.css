@@ -19,3 +19,6 @@
 .modes [aria-pressed=true] small{color:#3d0000}#vue details>p,#vue details>form{margin:0 24px 18px}@media(max-width:640px){#vue details>p,#vue details>form{margin-inline:16px}}
 @media(max-width:640px){#vue .puces{margin:16px 0 0}}
 .avance-o{display:grid;gap:8px}.avance-o b{font:700 1.3rem Cinzel,serif;color:var(--or)}.avance-o progress{width:100%;height:12px}#or{margin-top:18px}.dedans{padding:0 24px 24px;display:grid;gap:14px}@media(max-width:640px){.dedans{padding:0 16px 18px}}#og[hidden]{display:none}
+
+.li .tete-p{width:63px;height:63px;object-fit:cover;border-radius:50%}
+#ni .chiffres>span{display:grid}
