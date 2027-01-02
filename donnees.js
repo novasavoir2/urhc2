@@ -116,7 +116,9 @@ export const correspond = (v, q) => { const h = norm([v.t, v.c, v.k, v.cat, v.g,
 const SON = /\.(mp3|m4a|aac|ogg|opus|wav)(\?|$)/i;
 export const aFichier = v => !!(v.url || v.audio);
 export const aVideo = v => !!v.url && !SON.test(v.url);
-export const adresse = (v, type, q) => type === 'audio' ? v.audio || v.url : q === 'leger' ? v.leger || v.url : v.url;
+/* L'hébergeur refabrique chaque vidéo avant de la livrer, plus lourde et sans avance possible : « fl_original » demande le fichier tel quel. */
+export const brut = u => String(u || '').replace(/(res\.cloudinary\.com\/[^/]+\/video\/upload\/)(?=v\d+\/)/, '$1fl_original/');
+export const adresse = (v, type, q) => brut(type === 'audio' ? v.audio || v.url : q === 'leger' ? v.leger || v.url : v.url);
 export const vignette = v => v.image || (v.url && /res\.cloudinary\.com/.test(v.url) && aVideo(v) ? v.url.replace(/\.\w+$/, '.jpg') : /^[\w-]{11}$/.test(v.id) ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : '');
 /* Chaîne et date, comme sur une carte vidéo habituelle. */
 export const pastille = v => { const n = propre(v.c), e = /urhc/i.test(n); return `<span class="rond-c${e ? ' e' : ''}" aria-hidden="true">${esc((n.replace(/^urhc\s+(?=\S)/i, '').match(/[\p{L}\p{N}]/u) || ['U'])[0].toUpperCase())}</span>`; };
@@ -146,11 +148,13 @@ export const estFavori = id => lire('fav', []).includes(id);
 export function favori(id) { const f = lire('fav', []); ecrire('fav', f.includes(id) ? f.filter(x => x !== id) : [id, ...f]); dispatchEvent(new Event('favoris')); return estFavori(id); }
 export const historique = () => lire('hist', []);
 export function noter(v, t, d) {
-  const h = historique().filter(x => x.id !== v.id);
-  h.unshift({ id: v.id, t: Math.floor(t || 0), d: Math.floor(d || v.s || 0), q: Date.now() });
+  const H = historique(), h = H.filter(x => x.id !== v.id);
+  h.unshift({ id: v.id, t: Math.floor(t || 0), d: Math.floor(d || v.s || 0), q: Date.now(), f: H.find(x => x.id === v.id)?.f || 1 });
   ecrire('hist', h.slice(0, 200));
 }
-export const position = id => { const h = historique().find(x => x.id === id); return h && h.d && h.t > 15 && h.t < h.d * .95 ? h.t : 0; };
+/* Combien de fois cette vidéo a été lancée : une vidéo réécoutée est une vidéo aimée. */
+export const relancee = id => { const H = historique(), h = H.find(x => x.id === id); if (h) { h.f = (h.f || 1) + 1; ecrire('hist', H); } };
+export const position = id => { const h = historique().find(x => x.id === id); return h && h.d && h.t > 5 && h.t < h.d * .95 ? h.t : 0; };
 
 export const compter = (id, champ) => setDoc(doc(db, 'stats', id), { [champ]: increment(1) }, { merge: true });
 
@@ -158,7 +162,7 @@ export const compter = (id, champ) => setDoc(doc(db, 'stats', id), { [champ]: in
 export function carte(v, modele = '', n = 0) {
   const h = historique().find(x => x.id === v.id), s = lire('saved', {})[v.id], a = h && h.d ? Math.min(100, h.t / h.d * 100) : 0;
   const im = vignette(v);
-  return `<article class="v ${modele}" data-id="${esc(v.id)}">
+  return `<article class="v ${modele}${s || lire('vus', {})[v.id] ? '' : ' loin'}" data-id="${esc(v.id)}">
 <a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" decoding="async" width="320" height="180" src="${esc(im)}" alt="">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${s ? `<span class="garde" title="Sur cet appareil">${icone('ok')}</span>` : aFichier(v) ? `<span class="garde dispo" title="Téléchargeable">${icone('hors')}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span>
 ${n ? `<b class="num">${n}</b>` : ''}<span class="lib"><b>${esc(v.t)}</b><small>${esc([v.cat !== 'Autres' && v.cat, v.g].filter(Boolean).join(', ') || propre(v.c))}</small><small class="cpt">${icone('oeil')} ${nombre(v.n)} <i>${icone('coeur')} ${nombre(v.l)}</i>${v.d ? ' <i>' + ilya(v.d) + '</i>' : ''}</small></span></a>
 <button class="rond plus" aria-label="Options : ${esc(v.t)}">${icone('points')}</button></article>`;

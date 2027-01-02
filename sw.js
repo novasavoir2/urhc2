@@ -1,9 +1,9 @@
 /* Sans connexion : l'application entière est gardée sur l'appareil.
-   Pages et scripts : la version en ligne d'abord, celle de l'appareil si le réseau tarde.
+   Pages et scripts : ceux de l'appareil s'affichent tout de suite, la version en ligne les remplace derrière.
    Images et polices : celles de l'appareil d'abord. */
-const VERSION = 'urhc-2027-8';
+const VERSION = 'urhc-2027-9';
 const COQUE = ['./', 'index.html', 'tv.html', 'eglise.html', 'medias.html', 'fondation.html', 'soutenir.html', 'contact.html', 'actualites.html', 'bibliotheque.html', 'apropos.html', 'compte.html', 'telechargements.html',
-  'style.css', 'app.js', 'base.js', 'donnees.js', 'soutien.js', 'horsligne.js', 'lecteur.js', 'tele.js', 'envoi.js', 'catalogue.js', 'firebase.js', 'firebase-compte.js', 'firebase-5AZ7RTIJ.js', 'firebase-ZC36563D.js',
+  'style.css', 'app.js', 'base.js', 'donnees.js', 'soutien.js', 'horsligne.js', 'gouts.js', 'lecteur.js', 'tele.js', 'envoi.js', 'catalogue.js', 'firebase.js', 'firebase-compte.js', 'firebase-5AZ7RTIJ.js', 'firebase-ZC36563D.js',
   'icones.svg', 'manifest.webmanifest', 'cinzel.woff2', 'montserrat.woff2', 'cinzel-ext.woff2', 'montserrat-ext.woff2', 'icone-192.png', 'icone-512.png',
   'logo-urhc.webp', 'logo-focus.webp', 'fredy.webp', 'fondateur.webp', 'successeur.webp', 'comite.webp'];
 const GARDER = [VERSION, 'images', 'media', 'vus-media'];
@@ -16,12 +16,14 @@ self.addEventListener('activate', e => {
 });
 
 const propre = r => { const u = new URL(r.url); u.search = ''; if (u.pathname.endsWith('/')) u.pathname += 'index.html'; return u.href; };
-async function reseauDabord(r) {
-  const c = await caches.open(VERSION), cle = propre(r), ancien = await c.match(cle);
+async function toutDeSuite(e) {
+  const r = e.request, c = await caches.open(VERSION), cle = propre(r), ancien = await c.match(cle);
   const neuf = fetch(r).then(x => { if (x.ok && x.status === 200 && !x.redirected) c.put(cle, x.clone()); return x; });
-  if (!ancien) return neuf;
-  neuf.catch(() => {});
-  return Promise.race([neuf.then(x => x.ok ? x : ancien).catch(() => ancien), new Promise(ok => setTimeout(() => ok(ancien), 2000))]);
+  /* L'administration travaille toujours avec la dernière version. */
+  const page = ancien && e.clientId && await self.clients.get(e.clientId).catch(() => null);
+  if (!ancien || page && /admin/.test(page.url)) return neuf.catch(x => { if (ancien) return ancien; throw x; });
+  e.waitUntil(neuf.catch(() => {}));
+  return ancien;
 }
 async function appareilDabord(r) {
   const c = await caches.open(VERSION), cle = propre(r), a = await c.match(cle);
@@ -32,7 +34,7 @@ async function appareilDabord(r) {
 }
 let sansCors = false;
 async function vignette(r) {
-  const c = await caches.open('images'), a = await c.match(r.url);
+  const c = await caches.open('images'), a = await caches.match(r.url);
   if (a) return a;
   if (!sansCors) try {
     const x = await fetch(r.url, { mode: 'cors', credentials: 'omit' });
@@ -49,7 +51,7 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET' || r.headers.has('range')) return;
   if (u.origin === location.origin) {
     if (/\.(mp3|mp4)$/.test(u.pathname) || /admin/.test(u.pathname)) return;
-    return e.respondWith(/\.(png|jpe?g|webp|woff2|svg)$/i.test(u.pathname) ? appareilDabord(r) : reseauDabord(r));
+    return e.respondWith(/\.(png|jpe?g|webp|woff2|svg)$/i.test(u.pathname) ? appareilDabord(r) : toutDeSuite(e));
   }
   if (r.destination === 'image' && /(^|\.)(ytimg\.com|cloudinary\.com)$/.test(u.hostname)) e.respondWith(vignette(r));
 });

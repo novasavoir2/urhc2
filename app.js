@@ -2,17 +2,18 @@
 import { addDoc, collection, getDocs, query, where } from './firebase.js';
 import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, quand, whatsapp, courriel, confirmer, norm, muette } from './base.js';
 import { CFG, enVue, enDirect, bientot, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
-import { ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause } from './lecteur.js';
+import { ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause, repetition, repeter, melange } from './lecteur.js';
+import { pourVous, connait, profil } from './gouts.js';
 import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde, attendues, oublierAttente, guetter } from './horsligne.js';
 import { MOI, compte, suivre, rang, NOMS, rattacher, noterEnvoi, carteCle, actualiser } from './soutien.js';
 import { allumer, ECRAN, tele } from './tele.js';
 
 /* ------------------------------------------------------------------ Musique d'ambiance : chaque page a la sienne */
-const PISTES = { index: 'son1.mp4', contact: 'son1.mp4', tv: 'son2.mp4', medias: 'son2.mp4', bibliotheque: 'son2.mp4', telechargements: 'son2.mp4', fondation: 'son4.mp3', soutenir: 'son4.mp3' };
+const PISTES = { index: 'son1.mp4', contact: 'son1.mp4', tv: 'son2.mp4', medias: 'son2.mp4', bibliotheque: 'son2.mp4', fondation: 'son4.mp3', soutenir: 'son4.mp3' };
 const fond = new Audio(); fond.loop = true; fond.volume = .5; fond.preload = 'none';
 let occupe = false, reveil = false;
 const avecTele = () => !!tele()?.prete();
-function bouton() { const t = avecTele() && !enLecture() ? !tele().muet() : !fond.paused; $('#snd').textContent = t ? 'Couper le son' : 'Activer le son'; }
+function bouton() { const t = avecTele() && !enLecture() ? !tele().muet() : !fond.paused; const b = $('#snd'), m = t ? 'Couper le son' : 'Activer le son'; if (b.title !== m) { b.title = m; b.setAttribute('aria-label', m); b.innerHTML = icone(t ? 'son' : 'coupe'); } }
 function ambiance() {
   const p = PISTES[document.body.dataset.page] || 'son3.mp3';
   if (muette() || occupe || !reveil || !navigator.onLine || avecTele()) { fond.pause(); return bouton(); }
@@ -33,12 +34,17 @@ $('#snd').onclick = () => {
 };
 
 /* ------------------------------------------------------------------ Navigation */
-const PAGES = ['index', 'tv', 'eglise', 'medias', 'fondation', 'soutenir', 'contact', 'actualites', 'bibliotheque', 'apropos', 'compte', 'telechargements'];
+const PAGES = ['index', 'tv', 'eglise', 'medias', 'fondation', 'soutenir', 'contact', 'actualites', 'bibliotheque', 'apropos', 'compte'];
 const nomDe = u => { const n = new URL(u, location).pathname.split('/').pop().replace('.html', ''); return n || 'index'; };
 let quitter = () => {}, actuelle = location.pathname + location.search, tour = 0;
 const interne = a => a && a.origin === location.origin && !a.target && !a.hasAttribute('download') && PAGES.includes(nomDe(a.href));
 
+/* Une nouvelle ouverture, ou une page actualisée, donne un nouveau choix de vidéos. */
+if (performance.getEntriesByType('navigation')[0]?.type === 'reload') delete sessionStorage.graine;
+const graine = () => sessionStorage.graine ||= String(Date.now());
+
 async function aller(url, { retour = false, y = 0 } = {}) {
+  if (/telechargements\.html/.test(url)) url = 'bibliotheque.html';
   const u = new URL(url, location), n = ++tour, cle = u.pathname + u.search;
   let page;
   try {
@@ -91,6 +97,27 @@ const listeDe = c => $$('.v', c.parentElement).map(x => TOUT.find(v => v.id === 
 const aPartir = (L, x) => { const i = L.indexOf(x); return [...L.slice(i + 1), ...L.slice(0, i)]; };
 
 const viser = h => { const d = document.getElementById(h.slice(1)); if (!d) return; if (d.tagName === 'DETAILS') d.open = true; d.scrollIntoView(); };
+/* Six vidéos, puis « Voir plus » : la page reste légère. */
+const PAS = 6;
+function mur(boite, L, rendu = v => carte(v), pas = PAS) {
+  let n = pas; const suite = boite.nextElementSibling?.matches('.vp') ? boite.nextElementSibling : null;
+  suite?.remove();
+  boite.innerHTML = L.slice(0, n).map(rendu).join('');
+  if (L.length <= n) return;
+  boite.insertAdjacentHTML('afterend', '<p class="centre vp"><button class="creux">Voir plus</button></p>');
+  const b = boite.nextElementSibling;
+  b.firstChild.onclick = () => { boite.classList.remove('defile'); boite.insertAdjacentHTML('beforeend', L.slice(n, n += pas).map(rendu).join('')); if (L.length <= n) b.remove(); };
+}
+/* Un long texte se lit en entier d'un toucher. */
+function replier() {
+  if (innerWidth > 640) return;
+  $$('main .chapo, main .long').forEach(e => {
+    if (e.dataset.pli || e.textContent.length < 170) return;
+    e.dataset.pli = 1; e.classList.add('pli');
+    e.insertAdjacentHTML('afterend', '<button class="lien">Lire la suite</button>');
+    e.nextElementSibling.onclick = x => { e.classList.remove('pli'); x.target.remove(); };
+  });
+}
 /* Les blocs montent doucement quand on les découvre. */
 const oeilS = window.IntersectionObserver ? new IntersectionObserver(L => L.forEach(x => { if (x.isIntersecting) { x.target.classList.add('vu'); oeilS.unobserve(x.target); } }), { rootMargin: '0px 0px -8%' }) : null;
 function apparaitre() { if (oeilS) $$('main .s, main .bloc').forEach(e => { if (!e.classList.contains('monte') && e.getBoundingClientRect().top > innerHeight) { e.classList.add('monte'); oeilS.observe(e); } }); }
@@ -105,26 +132,26 @@ function lancer() {
   textes();
   const f = PAGE[p]?.($('main'));
   quitter = typeof f === 'function' ? f : () => {};
-  reglages().then(textes);
+  reglages().then(() => { textes(); replier(); });
   apparaitre(); ambiance();
 }
 
 /* ------------------------------------------------------------------ Accueil : jamais deux fois le même */
-const MODELES = ['rail', 'mosaique', 'colonnes', 'rail large', 'affiche', 'grille'];
+const MODELES = () => innerWidth < 900 ? ['rail', 'rail large', 'rail'] : ['rail', 'mosaique', 'rail large', 'affiche'];
 const de = p => (/^[aeiouyéèêàâîôûh]/i.test(p) ? 'd’' : 'de ') + p;
 const rangee = (t, L, modele, suite = '') => {
-  const n = { mosaique: 5, classement: 6, colonnes: 8, affiche: 4, grille: 12 }[modele] || 12;
+  const n = { mosaique: 5, affiche: 4 }[modele] || 6;
   L = L.slice(0, n);
   const c = modele === 'affiche' ? carte(L[0], 'grande') + `<div class="pile">${L.slice(1).map(v => carte(v, 'rang')).join('')}</div>`
     : L.map((v, i) => modele === 'mosaique' ? carte(v, i ? '' : 'grande') : modele === 'classement' ? carte(v, 'numero', i + 1) : modele === 'colonnes' ? carte(v, 'rang') : carte(v)).join('');
   return `<section class="s bloc"><div class="bloc-t"><h2 class="t">${esc(t)}</h2>${suite ? `<a href="${esc(suite)}">Tout voir</a>` : ''}</div><div class="${modele}">${c}</div></section>`;
 };
-/* « Vidéos à l'affiche » : le choix de l'administration, sinon un tirage au hasard. */
+/* « À l'affiche » : le choix de l'administration. */
 let affiche = [];
-function tirer(V, ids, n) { return ids?.length ? ids.map(i => V.find(v => v.id === i)).filter(Boolean) : melanger(V.filter(v => enVue(v) && v.s > 0), hasard(sessionStorage.graine ||= String(Date.now()))).slice(0, +n || 10); }
+const choisies = (V, ids) => (ids || []).map(i => V.find(v => v.id === i)).filter(Boolean);
 function composer(V) {
-  const graine = sessionStorage.graine ||= String(Date.now()), r = hasard(graine), vus = new Set(lire('montres', []));
-  const P = V.filter(v => enVue(v) && v.s > 0), neuf = L => { const m = melanger(L, r); return [...m.filter(v => !vus.has(v.id)), ...m.filter(v => vus.has(v.id))]; };
+  const g = graine(), r = hasard(g), vus = new Set(lire('montres', [])), gout = profil(V);
+  const P = V.filter(v => enVue(v) && v.s > 0), neuf = L => melanger(L, r).map(v => [v, Math.min(2, gout(v)) + r() * 2 - (vus.has(v.id) ? 1.5 : 0)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
   const par = f => neuf(P.filter(f)), A = new Date(), mois = String(A.getMonth() + 1).padStart(2, '0');
   const paroisses = melanger(Object.entries(P.reduce((a, v) => (v.p && (a[v.p] = (a[v.p] || 0) + 1), a), {})).filter(x => x[1] > 3).map(x => x[0]), r);
   const annees = melanger([...new Set(P.map(v => v.d.slice(-4)))].filter(a => +a && +a < A.getFullYear() - 1), r);
@@ -145,17 +172,19 @@ function composer(V) {
     ['En ' + A.toLocaleDateString('fr-FR', { month: 'long' }) + ', les autres années', par(v => v.d.slice(3, 5) === mois && +v.d.slice(-4) < A.getFullYear())]
   ].filter(x => x[1].length > 4);
   const fixes = [['Arrivées récemment', P.slice(0, 14), 'medias.html']];
-  const S = [...melanger(pool, r).slice(0, 5), ...fixes].sort(() => r() - .5), M = melanger(MODELES, r), pris = new Set(affiche), montre = [];
+  const aime = x => x[1].slice(0, 6).reduce((a, v) => a + Math.min(2, gout(v)), 0) / 6, S = [...pool, ...fixes].map(x => [x, r() * 2 + aime(x)]).sort((a, b) => b[1] - a[1]).map(x => x[0]), M = melanger(MODELES(), r), pris = new Set(affiche), montre = affiche.slice(0, PAS);
   let i = 0;
   const html = S.map(([t, L, s]) => {
     const l = L.filter(v => !pris.has(v.id)); if (l.length < 5) return '';
-    const m = t === 'Les plus regardées' ? 'classement' : M[i++ % M.length]; l.slice(0, 12).forEach(v => { pris.add(v.id); montre.push(v.id); });
+    const m = t === 'Les plus regardées' ? 'classement' : M[i++ % M.length]; l.slice(0, PAS).forEach(v => { pris.add(v.id); if (i < 3) montre.push(v.id); });
     return rangee(t, l, m, s === 'medias.html?q=' ? '' : s);
-  }).join('');
-  if (sessionStorage.montre !== graine) { sessionStorage.montre = graine; ecrire('montres', [...montre, ...vus].slice(0, 220)); }
+  }).filter(Boolean);
+  if (sessionStorage.montre !== g) { sessionStorage.montre = g; ecrire('montres', [...montre, ...vus].slice(0, 220)); }
   return html;
 }
-const reprendre = () => historique().filter(h => position(h.id)).map(h => TOUT.find(v => v.id === h.id)).filter(Boolean).slice(0, 10);
+const reprendre = () => historique().filter(h => position(h.id)).map(h => TOUT.find(v => v.id === h.id)).filter(Boolean).slice(0, PAS);
+/* Tout ce qui se lit sans connexion : téléchargé, ou gardé après une lecture. La dernière regardée d'abord. */
+const surAppareil = () => { const D = telecharges(), H = historique().map(h => h.id), r = v => { const i = H.indexOf(v.id); return i < 0 ? 1e6 : i; }; return [...D, ...dejaVues().filter(v => !D.some(x => x.id === v.id))].sort((a, b) => r(a) - r(b)); };
 
 /* Les rendez-vous de la semaine : une ligne « Jour heure : activité » devient une case, le prochain est mis en avant. */
 const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
@@ -182,13 +211,20 @@ const PAGE = {
     semaine(m); reglages().then(() => { if (!fini) setTimeout(() => semaine(m)); });
     const tracer = () => {
       if (fini) return;
-      const R = reprendre(), T = tirer(TOUT, CFG.homeIds, CFG.homeN);
-      affiche = T.map(v => v.id);
-      $('#list', m).innerHTML = T.map(v => carte(v)).join('');
-      $('#reprise', m).innerHTML = R.length ? rangee('Reprendre la lecture', R, 'rail', 'bibliotheque.html') : '';
-      const n = telecharges().length + dejaVues().length;
-      if (!navigator.onLine) $('#reprise', m).insertAdjacentHTML('afterbegin', `<div class="avis-hors">${icone('wifi')}<p><b>Vous êtes hors connexion.</b> ${n ? `${n} contenu${n > 1 ? 's' : ''} vous attend${n > 1 ? 'ent' : ''} sur cet appareil.` : 'Les vidéos que vous gardez apparaîtront dans Téléchargements.'}</p><a class="btn" href="telechargements.html">Mes téléchargements</a></div>`);
-      $('#rangees', m).innerHTML = composer(TOUT);
+      const hors = !navigator.onLine, R = reprendre(), D = surAppareil(), A = choisies(TOUT, CFG.homeIds), P = $('#pour-vous', m), F = $('#affiche', m);
+      $('#sur-appareil', m).innerHTML = hors ? `<section class="s bloc"><div class="bloc-t"><h2 class="t">Sur votre appareil</h2></div>${D.length ? '<div class="mur"></div>' : `<div class="vide-p">${icone('wifi')}<h3>Vous êtes hors connexion</h3><p>Les vidéos que vous regardez ou téléchargez viendront ici.</p></div>`}</section>` : '';
+      if (hors) { if (D.length) mur($('#sur-appareil .mur', m), D); for (const x of ['#reprise', '#rangees']) $(x, m).innerHTML = ''; P.hidden = F.hidden = true; return; }
+      $('#reprise', m).innerHTML = R.length ? rangee('Reprendre', R, 'rail', 'bibliotheque.html') : '';
+      const T = pourVous(TOUT, graine()).filter(v => !A.slice(0, PAS).includes(v) && !R.includes(v)).slice(0, 60);
+      affiche = [...A.slice(0, PAS), ...T.slice(0, PAS)].map(v => v.id);
+      P.hidden = !T.length; mur($('.mur', P), T);
+      F.hidden = !A.length; mur($('.mur', F), A);
+      /* Dès que les goûts sont connus, « Pour vous » passe devant. */
+      const [un, deux] = connait() || !A.length ? [P, F] : [F, P];
+      un.after(deux); $('.mur', un).classList.remove('defile'); $('.mur', deux).classList.add('defile');
+      const S = composer(TOUT), B = $('#rangees', m); let n = 2;
+      B.innerHTML = S.slice(0, n).join('') + (S.length > n ? '<p class="centre vp"><button class="creux">Voir plus</button></p>' : '');
+      const b = $('.vp button', B); if (b) b.onclick = () => { b.parentElement.insertAdjacentHTML('beforebegin', S.slice(n, n += 2).join('')); if (S.length <= n) b.parentElement.remove(); };
       apparaitre();
     };
     videosDeSuite(); tracer();
@@ -212,7 +248,7 @@ const PAGE = {
 
   medias(m) {
     const q = new URLSearchParams(location.search), F = { cat: 'Tous les types', g: 'Tous les groupes', p: 'Toutes les paroisses', o: 'Tous les prédicateurs' };
-    const PAS = 24, e = { q: q.get('q') || '', f: q.get('f') || '', u: false, n: PAS, tri: q.get('tri') || '' };
+    const e = { q: q.get('q') || '', f: q.get('f') || (navigator.onLine || q.size ? '' : 'hors'), u: false, n: PAS, tri: q.get('tri') || '' };
     for (const k in F) e[k] = q.get(k) || '';
     let V = videosDeSuite(), L = [];
     const champ = $('#q', m), liste = $('#liste', m);
@@ -224,9 +260,14 @@ const PAGE = {
       L = base.filter(v => (!e.u || v.u || ch || e.f === 'fav' || e.f === 'hors') && (e.f !== 'fav' || fav.includes(v.id)) && (e.f !== 'hors' || v.id in S || v.id in W) && (e.f !== 'dispo' || aFichier(v)) && (!ch || correspond(v, ch)) && Object.keys(F).every(k => !e[k] || v[k] === e[k]));
       if (e.tri === 'vues') L = [...L].sort((a, b) => b.n - a.n);
       if (e.tri === 'hasard') L = melanger(L, hasard(e.g0 ||= Math.random()));
-      else if (libre) { const T = tirer(V, CFG.medIds, CFG.medN); L = [...T, ...L.filter(v => !T.includes(v))]; }
+      else if (libre) {
+        /* Les vidéos choisies par l'administration, mêlées à celles que la personne aime. */
+        const T = choisies(V, CFG.medIds), G = pourVous(V, graine()).filter(v => !T.includes(v)), deja = new Set(), M = [];
+        if (connait()) for (let i = 0; i < T.length; i++) M.push(...G.slice(i * 2, i * 2 + 2), T[i]); else M.push(...T);
+        L = [...M, ...G, ...L].filter(v => !deja.has(v.id) && deja.add(v.id));
+      }
       $('#nb', m).innerHTML = `${nombre(L.length)} vidéo${L.length > 1 ? 's' : ''}${ch ? ` pour « ${esc(ch)} » <button class="effacer creux">Effacer</button>` : ''}`;
-      liste.innerHTML = L.slice(0, e.n).map(v => carte(v)).join('') || `<p class="rien">${e.f === 'dispo' ? 'Les premières vidéos téléchargeables arrivent. Ouvrez une vidéo et touchez « Télécharger » pour la demander en priorité.' : e.f === 'fav' ? 'Aucun favori pour le moment. Ouvrez une vidéo, puis touchez « Favori ».' : e.f === 'hors' ? 'Rien sur cet appareil pour le moment. Les vidéos que vous téléchargez, ou que vous regardez, viendront ici.' : 'Aucune vidéo. Retirez un filtre.'}</p>`;
+      liste.innerHTML = L.slice(0, e.n).map(v => carte(v)).join('') || `<p class="rien">${e.f === 'dispo' ? 'Les premières vidéos téléchargeables arrivent. Touchez « Télécharger » sur une vidéo pour la demander.' : e.f === 'fav' ? 'Aucun favori pour le moment.' : e.f === 'hors' ? 'Rien sur cet appareil pour le moment.' : 'Aucune vidéo. Retirez un filtre.'}</p>`;
       $('#more', m).hidden = L.length <= e.n; $('#end', m).hidden = L.length > e.n || !L.length;
       $$('.puces button', m).forEach(b => b.setAttribute('aria-pressed', b.dataset.f !== undefined ? b.dataset.f === e.f : b.dataset.tri === e.tri));
     };
@@ -243,67 +284,76 @@ const PAGE = {
     $('#u', m).onchange = async x => { e.u = x.target.checked; await toutes(); options(); neuf(); };
     videos().then(toutes).catch(() => {});
     const id = q.get('v');
-    if (id && !enLecture()) { history.replaceState({ page: 'medias.html' }, '', 'medias.html'); actuelle = location.pathname; trouver(id).then(v => v ? ouvrir(v) : dire('Cette vidéo n’est plus dans le catalogue.')); }
+    if (id && !enLecture()) { history.replaceState({ page: 'medias.html' }, '', 'medias.html'); actuelle = location.pathname; Promise.race([videos().catch(() => {}), new Promise(k => setTimeout(k, 2500))]).then(() => trouver(id)).then(v => v ? ouvrir(v) : dire('Cette vidéo n’est plus dans le catalogue.')); }
     formulaire($('#ft', m), 'temoignages', 'Merci. Votre témoignage sera publié après validation.');
     getDocs(query(collection(db, 'temoignages'), where('approved', '==', true))).then(s => { if (s.size) $('#tm', m).innerHTML = s.docs.map(d => `<blockquote><p>${esc(d.data().texte)}</p><cite>${esc(d.data().nom)}</cite></blockquote>`).join(''); }).catch(() => {});
     return () => clearTimeout(t);
   },
 
-  telechargements(m) {
-    const tracer = async () => {
-      const D = telecharges(), W = dejaVues().filter(v => !D.some(x => x.id === v.id));
-      const ligne = (v, ou) => { const a = v.dl.audio && !v.dl.video; return `<article class="v rang dl" data-id="${esc(v.id)}" data-ou="${ou}"><a href="${esc(lien(v))}" class="vue"><span class="cadre${vignette(v) ? '' : ' sans'}">${vignette(v) ? `<img loading="lazy" src="${esc(vignette(v))}" alt="" width="320" height="180">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}</span><span class="lib"><b>${esc(v.t)}</b><small>${esc(sous(v))}</small><small>${icone(a ? 'casque' : 'video', 'mini-ic')} ${Object.keys(v.dl).map(t => t === 'audio' ? 'Audio' : 'Vidéo').join(' et ')}${tailleDe(v) ? ', ' + poids(tailleDe(v)) : ''}</small></span></a><button class="rond ec" aria-label="Écouter">${icone('casque')}</button><button class="rond points" aria-label="Options">${icone('points')}</button></article>`; };
-      $('#dl', m).innerHTML = D.length ? D.map(v => ligne(v, 'saved')).join('') : `<div class="vide-p">${icone('hors')}<h3>Rien de téléchargé pour l’instant</h3><p>Ouvrez une vidéo et touchez « Télécharger ». Elle restera ici, même sans connexion.</p><div class="bar"><a class="btn" href="medias.html?f=dispo">Voir les vidéos téléchargeables</a></div></div>`;
-      $('#vues', m).innerHTML = W.length ? W.map(v => ligne(v, 'vus')).join('') : '<p class="rien">Les vidéos de l’Église que vous regardez jusqu’à la moitié sont gardées ici toutes seules, pour les revoir sans connexion.</p>';
-      $('#tout', m).hidden = D.length < 2;
-      const A = attendues();
-      $('#prep', m).innerHTML = A.length ? `<h2 class="t">En préparation</h2><p class="doux">Le téléchargement se lance tout seul dès que le fichier est prêt.</p>${A.map(({ v, type }) => `<div class="encours prep"><span><b>${esc(v.t)}</b><small>${type === 'audio' ? 'Audio' : 'Vidéo'}</small></span><button class="rond" data-plus="${esc(v.id)}" aria-label="Annuler">${icone('fermer')}</button></div>`).join('')}` : '';
-      const p = await place();
-      $('#place', m).innerHTML = `<div class="jauge"><i style="width:${Math.min(100, p.pris / (p.pris + p.vues + p.libre || 1) * 100)}%"></i><i class="b" style="width:${Math.min(100, p.vues / (p.pris + p.vues + p.libre || 1) * 100)}%"></i></div><p class="doux">Téléchargements : ${poids(p.pris) || '0 Mo'}. Gardées après lecture : ${poids(p.vues) || '0 Mo'}.${p.libre ? ` Encore ${poids(p.libre)} possibles.` : ''}</p>`;
-      file();
+  bibliotheque(m) {
+    let o = lire('biblio', '') || (telecharges().length ? 'dl' : 'vues'), L = [];
+    if (!navigator.onLine && !telecharges().length) o = 'vues';
+    const t = id => TOUT.find(v => v.id === id), VIDE = { dl: ['hors', 'Rien de téléchargé', 'Touchez « Télécharger » sous une vidéo.'], vues: ['historique', 'Rien pour le moment', 'Ce que vous regardez vient ici, même sans connexion.'], fav: ['favori', 'Aucun favori', 'Touchez « Favori » sous une vidéo.'] };
+    const listes = {
+      dl: telecharges,
+      vues: () => { const W = lire('vus', {}), S = lire('saved', {}), H = historique().map(h => t(h.id) || W[h.id] || S[h.id]).filter(Boolean); return [...H, ...dejaVues().filter(v => !H.some(x => x.id === v.id))]; },
+      fav: () => lire('fav', []).map(i => t(i) || lire('saved', {})[i] || lire('vus', {})[i]).filter(Boolean)
     };
-    const file = () => { const b = $('#encours', m); const L = TOUT.filter(v => enCours(v.id)); b.innerHTML = L.map(v => { const x = enCours(v.id); return `<div class="encours"><span><b>${esc(v.t)}</b><small>${x.recu ? `${poids(x.recu)} sur ${poids(x.total) || '…'}` : 'En attente'}</small></span><progress max="1" value="${x.part || 0}"></progress><button class="rond" data-stop="${esc(v.id)}" aria-label="Annuler">${icone('fermer')}</button></div>`; }).join(''); };
-    const maj = e => e.detail.part === undefined ? tracer() : file();
-    bus.addEventListener('etat', maj);
+    const ligne = v => { const g = garde(v.id), la = Object.keys(g), s = la.length || aFichier(v), h = historique().find(x => x.id === v.id), a = h?.d ? Math.min(100, h.t / h.d * 100) : 0, im = vignette(v); return `<article class="v rang dl${la.length ? '' : ' loin'}${s ? '' : ' seul'}" data-id="${esc(v.id)}"><a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" src="${esc(im)}" alt="" width="320" height="180">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span><span class="lib"><b>${esc(v.t)}</b><small>${la.length ? `${icone(g.video ? 'video' : 'casque', 'mini-ic')} ${poids(la.reduce((n, k) => n + (g[k].taille || 0), 0)) || 'Sur l’appareil'}` : esc(sous(v))}</small></span></a>${s ? `<button class="rond ec" aria-label="Écouter">${icone('casque')}</button>` : ''}<button class="rond points" aria-label="Options">${icone('points')}</button></article>`; };
+    const tracer = async () => {
+      L = listes[o]();
+      $$('.onglets-b button', m).forEach(b => { b.setAttribute('aria-pressed', b.dataset.o === o); $('em', b).textContent = listes[b.dataset.o]().length || ''; });
+      const B = $('#dl', m);
+      mur(B, L, ligne);
+      if (!L.length) { const [i, a, b] = VIDE[o]; B.innerHTML = `<div class="vide-p">${icone(i)}<h3>${a}</h3><p>${b}</p></div>`; }
+      $('#lect', m).hidden = L.length < 2; $('#prep', m).hidden = $('#encours', m).hidden = o !== 'dl';
+      $('#effacer', m).hidden = !historique().length; $('#vider', m).hidden = !dejaVues().length;
+      touches();
+      const A = attendues();
+      $('#prep', m).innerHTML = A.map(({ v, type }) => `<div class="encours prep"><span><b>${esc(v.t)}</b><small>${type === 'audio' ? 'Audio' : 'Vidéo'} en préparation</small></span><button class="rond" data-plus="${esc(v.id)}" aria-label="Annuler">${icone('fermer')}</button></div>`).join('');
+      file();
+      const p = await place();
+      $('#place', m).innerHTML = `<div class="jauge"><i style="width:${Math.min(100, p.pris / (p.pris + p.vues + p.libre || 1) * 100)}%"></i><i class="b" style="width:${Math.min(100, p.vues / (p.pris + p.vues + p.libre || 1) * 100)}%"></i></div><p class="doux">Téléchargées : ${poids(p.pris) || '0 Mo'}. Déjà vues : ${poids(p.vues) || '0 Mo'}.</p>`;
+    };
+    const touches = () => { const r = repetition(); $('[data-l=alea]', m).setAttribute('aria-pressed', melange()); const b = $('[data-l=rep]', m); b.setAttribute('aria-pressed', !!r); b.innerHTML = `${icone(r === 'une' ? 'repeter1' : 'repeter')} ${{ '': 'Répéter', liste: 'Répéter tout', une: 'Répéter un titre' }[r]}`; };
+    const file = () => { const b = $('#encours', m), E = TOUT.filter(v => enCours(v.id)); b.innerHTML = E.map(v => { const x = enCours(v.id); return `<div class="encours"><span><b>${esc(v.t)}</b><small>${x.recu ? `${poids(x.recu)} sur ${poids(x.total) || '…'}` : 'En attente'}</small></span><progress max="1" value="${x.part || 0}"></progress><button class="rond" data-stop="${esc(v.id)}" aria-label="Annuler">${icone('fermer')}</button></div>`; }).join(''); };
+    const maj = e => e?.detail?.part === undefined ? tracer() : file();
+    const jouer = (v, mode) => ouvrir(v, { mode, suite: aPartir(L, v), liste: true });
     m.onclick = async e => {
+      const on = e.target.closest('.onglets-b button'); if (on) { o = on.dataset.o; ecrire('biblio', o); return tracer(); }
       const s = e.target.closest('[data-stop]'); if (s) return annuler(s.dataset.stop);
       const pl = e.target.closest('[data-plus]'); if (pl) return oublierAttente(pl.dataset.plus);
+      const l = e.target.closest('[data-l]')?.dataset.l;
+      if (l === 'rep') { repeter(); return touches(); }
+      if (l === 'alea') { ecrire('alea', !melange()); return touches(); }
+      if (l) {
+        const P = L.filter(v => (navigator.onLine || Object.keys(garde(v.id)).length) && (l !== 'audio' || aFichier(v)));
+        if (!P.length) return dire(l === 'audio' ? 'Aucun audio dans cette liste.' : 'Cette liste demande la connexion.');
+        const d = melange() ? melanger(P)[0] : P[0];
+        return ouvrir(d, { mode: l === 'audio' ? 'audio' : undefined, suite: aPartir(P, d), liste: true });
+      }
       const c = e.target.closest('.dl'); if (!c) return;
-      const ou = c.dataset.ou, L = ou === 'saved' ? telecharges() : dejaVues(), v = L.find(x => x.id === c.dataset.id);
-      if (e.target.closest('.ec')) return ouvrir(v, { mode: 'audio', suite: aPartir(L, v) });
-      if (e.target.closest('.vue')) { e.preventDefault(); e.stopPropagation(); return ouvrir(v, { mode: v.dl.video ? undefined : 'audio', suite: aPartir(L, v) }); }
+      const v = L.find(x => x.id === c.dataset.id);
+      if (e.target.closest('.ec')) return jouer(v, 'audio');
+      if (e.target.closest('.vue')) { e.preventDefault(); e.stopPropagation(); return jouer(v); }
       if (e.target.closest('.points')) {
-        if (ou === 'saved') return menu(v.id, L);
-        const d = feuille(`<h2 class="court">${esc(v.t)}</h2><div class="choix menu"><button data-r>${icone('corbeille')}<span><b>Retirer de l’appareil</b></span></button><button data-m>${icone('points')}<span><b>Autres options</b></span></button></div>`);
-        $('[data-r]', d).onclick = () => { d.close(); retirer(v.id, 'vus'); }; $('[data-m]', d).onclick = () => { d.close(); menu(v.id, L); };
+        if (o !== 'vues') return menu(v.id, L);
+        const W = v.id in lire('vus', {}), d = feuille(`<h2 class="court">${esc(v.t)}</h2><div class="choix menu"><button data-r>${icone('corbeille')}<span><b>Retirer de cette liste</b>${W ? '<small>Et de l’appareil</small>' : ''}</span></button><button data-m>${icone('points')}<span><b>Autres options</b></span></button></div>`);
+        $('[data-r]', d).onclick = async () => { d.close(); ecrire('hist', historique().filter(h => h.id !== v.id)); if (W) await retirer(v.id, 'vus'); tracer(); }; $('[data-m]', d).onclick = () => { d.close(); menu(v.id, L); };
       }
     };
-    $('#tout', m).onclick = () => { const L = telecharges(); ouvrir(L[0], { mode: 'audio', suite: L.slice(1) }); };
-    const g = $('#garder', m), l = $('#limite', m), q = $('#leger', m), ec = $('#ecran', m);
+    const moi = () => carteCle($('#carte-moi', m));
+    moi(); const fin = suivre(moi);
+    const g = $('#garder', m), li = $('#limite', m), q = $('#leger', m), ec = $('#ecran', m), gr = $('#grand', m);
     g.checked = lire('garder', true); g.onchange = () => ecrire('garder', g.checked);
     q.checked = lire('leger', true); q.onchange = () => ecrire('leger', q.checked);
     ec.checked = lire('ecran', true); ec.onchange = () => ecrire('ecran', ec.checked);
-    l.value = lire('limite', 500); l.onchange = async () => { ecrire('limite', +l.value); await limiter(); tracer(); };
+    gr.checked = localStorage.getItem('grand') === '1'; gr.onchange = () => { localStorage.setItem('grand', gr.checked ? '1' : '0'); document.documentElement.classList.toggle('grand', gr.checked); };
+    li.value = lire('limite', 500); li.onchange = async () => { ecrire('limite', +li.value); await limiter(); tracer(); };
     $('#vider', m).onclick = async () => { if (await confirmer('Vider les vidéos gardées ?', 'Vos téléchargements ne seront pas touchés.', 'Vider')) { for (const v of dejaVues()) await retirer(v.id, 'vus'); tracer(); } };
-    videosDeSuite(); tracer();
-    return () => bus.removeEventListener('etat', maj);
-  },
-
-  bibliotheque(m) {
-    const tracer = () => {
-      const t = id => TOUT.find(v => v.id === id), D = [...telecharges(), ...dejaVues().filter(v => !lire('saved', {})[v.id])], f = lire('fav', []).map(t).filter(Boolean), h = historique().map(x => t(x.id)).filter(Boolean);
-      $('#f1', m).innerHTML = f.map(v => carte(v)).join('') || '<p class="rien">Aucun favori pour le moment.</p>';
-      $('#f2', m).innerHTML = D.map(v => carte(v)).join('') || '<p class="rien">Aucun téléchargement. Les vidéos et audios publiés par l’Église peuvent être enregistrés ici.</p>';
-      $('#f3', m).innerHTML = h.slice(0, 30).map(v => carte(v, 'rang')).join('') || '<p class="rien">Ce que vous regardez apparaîtra ici.</p>';
-      $('#effacer', m).hidden = !h.length;
-    };
-    const moi = () => carteCle($('#carte-moi', m));
-    moi(); const fin = suivre(moi), maj = () => tracer();
-    videosDeSuite(); tracer(); videos().then(tracer);
-    bus.addEventListener('etat', maj); addEventListener('media-fini', maj); addEventListener('favoris', maj);
     $('#effacer', m).onclick = async () => { if (await confirmer('Effacer l’historique ?', 'Vos favoris et téléchargements restent.', 'Effacer')) { ecrire('hist', []); tracer(); } };
-    const g = $('#grand', m);
-    g.checked = localStorage.getItem('grand') === '1'; g.onchange = () => { localStorage.setItem('grand', g.checked ? '1' : '0'); document.documentElement.classList.toggle('grand', g.checked); };
+    videosDeSuite(); tracer(); videos().then(tracer).catch(() => {});
+    bus.addEventListener('etat', maj); addEventListener('media-fini', maj); addEventListener('favoris', maj);
     return () => { fin(); bus.removeEventListener('etat', maj); removeEventListener('media-fini', maj); removeEventListener('favoris', maj); };
   },
 
@@ -315,7 +365,7 @@ const PAGE = {
   },
 
   eglise(m) {
-    const f = () => { if (CFG.resp) $('#rs', m).innerHTML = CFG.resp.split('\n').filter(x => x.trim()).map(l => { const [n, g] = l.split('|'); return `<div><h3>${esc(n.trim())}</h3><small>${esc((g || '').trim())}</small></div>`; }).join(''); };
+    const f = () => { $('#bloc-rs', m).hidden = !CFG.resp; if (CFG.resp) $('#rs', m).innerHTML = CFG.resp.split('\n').filter(x => x.trim()).map(l => { const [n, g] = l.split('|'); return `<div><h3>${esc(n.trim())}</h3><small>${esc((g || '').trim())}</small></div>`; }).join(''); };
     f(); reglages().then(f);
     $('#voir-comite', m).onclick = () => feuille(`<img class="grande-img" src="${esc($('#voir-comite img', m).src)}" alt="Comité de l’Église">`, { large: true });
     if (location.hash) setTimeout(() => viser(location.hash));
@@ -381,32 +431,39 @@ addEventListener('error', e => { const c = e.target.closest?.('.cadre'); if (c &
 function ouverture() {
   const I = $('#intro');
   if (!I) return;
-  const S = [['logo-focus.webp', 'Bienvenue sur URHCFocus', 'Tous les contenus de notre assemblée réunis, pour rester concentrés et unis.', 7], [CFG.logo || 'logo-urhc.webp', 'Union Renaissance d’Hommes en Christ', 'Repentance et vie éternelle', 3], [CFG.f1 || 'fondateur.webp', CFG.nom1 || 'Révérend Kossoko, fondateur', 'En 1973, une œuvre naît au Bénin.', 5], [CFG.s1 || 'successeur.webp', CFG.nom2 || 'Révérend Léonard Amoussougan', 'Il conduit aujourd’hui l’Église.', 5], [CFG.comite || 'comite.webp', 'Le comité', 'Ensemble au service de l’œuvre.', 5], ['fredy.webp', 'Frédy Amoussou et son équipe', 'Conception et développement, PDG de NovaSavoir', 5]];
-  let i = 0, t;
-  document.documentElement.classList.add('fige');
-  const fin = () => { clearTimeout(t); sessionStorage.intro = 1; document.documentElement.classList.remove('fige'); I.classList.add('part'); setTimeout(() => { I.remove(); if (reveil && !muette()) tele()?.sonner(); ambiance(); }, 500); };
-  const suite = () => {
-    if (i >= S.length) return fin();
-    const [f, h, p, d] = S[i++];
-    $('#sl').innerHTML = `<div class="n${i}" style="animation-duration:${d}s"><img src="${esc(f)}" alt=""><h2>${esc(h)}</h2><p>${esc(p)}</p></div>`;
-    if (S[i]) new Image().src = S[i][0];
-    const b = $('.fil', I); b.style.transform = `scaleX(${i / S.length})`; b.style.transitionDuration = d + 's';
-    t = setTimeout(suite, d * 1000);
-  };
-  suite(); $('#skip').onclick = fin;
+  sessionStorage.intro = 1;
+  setTimeout(() => { I.classList.add('part'); setTimeout(() => I.remove(), 350); }, Math.max(0, 900 - performance.now()));
 }
-/* Proposition d'installation, en bas de l'écran. */
-function installer(invite) {
-  const ios = /iphone|ipad/i.test(navigator.userAgent);
-  if (sessionStorage.noinst || $('#inst') || matchMedia('(display-mode:standalone)').matches || navigator.standalone || (!invite && !ios)) return;
+/* Installation. Le navigateur exige l'accord de la personne : sa fenêtre s'ouvre donc toute seule au premier toucher,
+   et le bouton « Installer » reste à portée tant que ce n'est pas fait. */
+let invite = null, dejaLa = false;
+const ios = /iphone|ipad/i.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+const installee = () => dejaLa || matchMedia('(display-mode:standalone)').matches || navigator.standalone;
+async function demanderInstallation() {
+  if (invite) {
+    const e = invite; invite = null; $('#inst')?.remove();
+    try { e.prompt(); const r = await e.userChoice; ecrire('inst-auto', Date.now() + (r.outcome === 'accepted' ? 365 : 2) * 864e5); } catch { invite = e; }
+    return installer();
+  }
+  if (ios) feuille(`<h2>Installer URHCFocus</h2><ol class="pas"><li><b>Touchez Partager</b><span>Le carré avec une flèche, en bas de l’écran.</span></li><li><b>Sur l’écran d’accueil</b><span>Puis touchez « Ajouter ».</span></li></ol>`);
+}
+function installer() {
+  const m = $('#ln .inst-m'), possible = !installee() && (invite || ios);
+  if (!possible) { m?.remove(); return $('#inst')?.remove(); }
+  if (!m) { $('#ln').insertAdjacentHTML('beforeend', `<a class="inst-m" href="#installer">${icone('hors')}<span>Installer l’application</span></a>`); $('#ln .inst-m').onclick = e => { e.preventDefault(); menuOuvert(false); demanderInstallation(); }; }
+  if (sessionStorage.noinst || $('#inst')) return;
   const b = document.createElement('div'); b.id = 'inst';
-  b.innerHTML = `<img src="logo-focus.webp" alt="" width="44" height="44"><b>${invite ? 'Installez URHCFocus sur cet appareil' : 'Installer : touchez Partager, puis « Sur l’écran d’accueil »'}</b><div class="bar">${invite ? '<button data-oui>Installer</button>' : ''}<button class="creux" data-non>Plus tard</button></div>`;
+  b.innerHTML = `<img src="logo-focus.webp" alt="" width="40" height="40"><b>URHCFocus</b><button data-oui>Installer</button><button class="rond" data-non aria-label="Plus tard">${icone('fermer')}</button>`;
   document.body.append(b);
   $('[data-non]', b).onclick = () => { sessionStorage.noinst = 1; b.remove(); };
-  if (invite) $('[data-oui]', b).onclick = () => { invite.prompt(); b.remove(); };
+  $('[data-oui]', b).onclick = demanderInstallation;
 }
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer(e); });
-addEventListener('appinstalled', () => $('#inst')?.remove());
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); invite = e; installer(); });
+addEventListener('click', e => { if (invite && Date.now() > +lire('inst-auto', 0) && !sessionStorage.noinst && !e.target.closest('#inst,.inst-m')) demanderInstallation(); }, true);
+addEventListener('appinstalled', () => { invite = null; dejaLa = true; installer(); dire('URHCFocus est installée sur votre appareil.'); });
+navigator.getInstalledRelatedApps?.().then(L => { if (L.length) { dejaLa = true; installer(); } }).catch(() => {});
+/* Un lien touché ailleurs ouvre l'application déjà lancée, sans couper ce qui joue. */
+window.launchQueue?.setConsumer(p => { const u = p.targetURL && new URL(p.targetURL); if (!u || u.pathname + u.search === actuelle || performance.now() < 3000) return; const id = u.searchParams.get('v'); id ? trouver(id).then(v => v && ouvrir(v)) : aller(u.href); });
 
 function avis() {
   if (Date.now() < +lire('avis', 0)) return;
@@ -442,4 +499,11 @@ const boutonAdmin = () => {
   $('#ln .adm').hidden = !MOI?.admin;
 };
 boutonAdmin(); suivre(boutonAdmin);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const W = navigator.serviceWorker; let avant = !!W.controller, neuve = false;
+  /* Une nouvelle version s'applique dès l'ouverture, ou quand l'application passe derrière, jamais pendant une lecture. */
+  const appliquer = () => { if (neuve && !enLecture() && (document.hidden || performance.now() < 12000) && !$('dialog[open]')) location.reload(); };
+  W.addEventListener('controllerchange', () => { if (!avant) return avant = true; neuve = true; appliquer(); });
+  document.addEventListener('visibilitychange', () => { appliquer(); if (!document.hidden) W.getRegistration().then(r => r?.update()).catch(() => {}); });
+  W.register('sw.js').catch(() => {});
+}
