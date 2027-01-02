@@ -160,7 +160,11 @@ export const aVideo = v => !!v.url && !SON.test(v.url);
 /* L'hébergeur refabrique chaque vidéo avant de la livrer, plus lourde et sans avance possible : « fl_original » demande le fichier tel quel. */
 export const brut = u => String(u || '').replace(/(res\.cloudinary\.com\/[^/]+\/video\/upload\/)(?=v\d+\/)/, '$1fl_original/');
 export const adresse = (v, type, q) => brut(type === 'audio' ? v.audio || v.url : q === 'leger' ? v.leger || v.url : v.url);
-export const vignette = v => v.image || (v.url && /res\.cloudinary\.com/.test(v.url) && aVideo(v) ? v.url.replace(/\.\w+$/, '.jpg') : /^[\w-]{11}$/.test(v.id) ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : '');
+/* La miniature de la vidéo : celle de l'administration, sinon celle de YouTube, sinon une image du fichier. */
+export const vignette = v => v.image || (/^[\w-]{11}$/.test(v.id) ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : v.url && /res\.cloudinary\.com/.test(v.url) && aVideo(v) ? v.url.replace(/\.\w+$/, '.jpg') : '');
+/* Un contenu qui s'écoute seulement : il porte la marque « Audio ». */
+export const seulAudio = v => aFichier(v) && !aVideo(v) && !/^[\w-]{11}$/.test(v.id);
+export const marqueAudio = () => `<span class="est-audio">${icone('casque')} Audio</span>`;
 export function ilya(d) {
   const [j, m, a] = (d || '').split('/').map(Number);
   if (!a) return '';
@@ -203,7 +207,7 @@ export function carte(v, modele = '', n = 0) {
   const h = historique().find(x => x.id === v.id), s = lire('saved', {})[v.id], a = h && h.d ? Math.min(100, h.t / h.d * 100) : 0;
   const im = vignette(v);
   return `<article class="v ${modele}${s || lire('vus', {})[v.id] ? '' : ' loin'}" data-id="${esc(v.id)}">
-<a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" decoding="async" width="320" height="180" src="${esc(im)}" alt="">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${s ? `<span class="garde" title="Sur cet appareil">${icone('ok')}</span>` : aFichier(v) ? `<span class="garde dispo" title="Téléchargeable">${icone('hors')}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span>
+<a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" decoding="async" width="320" height="180" src="${esc(im)}" alt="">` : ''}${seulAudio(v) ? marqueAudio() : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${s ? `<span class="garde" title="Sur cet appareil">${icone('ok')}</span>` : aFichier(v) ? `<span class="garde dispo" title="Téléchargeable">${icone('hors')}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span>
 ${n ? `<b class="num">${n}</b>` : ''}<span class="lib"><b>${esc(v.t)}</b>${sous(v) ? `<small>${esc(sous(v))}</small>` : ''}<small class="cpt">${compteurs(v)}</small></span></a>
 <button class="rond plus" aria-label="Options : ${esc(v.t)}">${icone('points')}</button></article>`;
 }

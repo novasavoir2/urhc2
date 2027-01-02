@@ -1,6 +1,6 @@
 /* URHCFocus TV : le programme choisi, la chaîne de télévision de l'Église, ou un direct. */
 import { doc, setDoc, getCount, collection, query, where, serverTimestamp, Timestamp } from './firebase.js';
-import { app, db, $, esc, icone, lire, ecrire, dire, muette, banniere, autoriserBanniere } from './base.js';
+import { app, db, $, esc, icone, lire, ecrire, dire, muette, banniere, autoriserBanniere, niveau, changerNiveau, volumeLibre } from './base.js';
 import { CFG, reglages, videos, favori, estFavori, enVue, enDirect, adresse } from './donnees.js';
 import { chargerYT, illustration } from './lecteur.js';
 import { cadrer, qualite, choisirQualite, surveiller } from './image.js';
@@ -8,7 +8,7 @@ import { cadrer, qualite, choisirQualite, surveiller } from './image.js';
 const touche = (t, i, n) => `<button data-t="${t}">${icone(i)} <span>${n}</span></button>`;
 export const ECRAN = `<div class="tele" id="tele"><div class="vid"><div class="yt"><div id="tv"></div></div><div class="attente"><img src="logo-focus.webp" alt=""><p>La télévision s’allume…</p></div><span class="vw" title="Personnes présentes en ce moment">${icone('oeil')} <b>1</b> <span>en direct</span></span><img class="bug" src="logo-focus.webp" alt=""><div class="inter-ecran" hidden><img src="logo-focus.webp" alt=""><b>URHCFocus</b><p></p></div><button class="allumer" data-t="on"><img src="logo-focus.webp" alt="" width="84" height="84"><b>${icone('lire')} Allumer la TV</b><small></small></button></div>
 <div class="bandeau"><b class="nom">URHCFocus TV</b><b class="dt"></b><div><span class="tk">Bienvenue sur URHCFocus.</span></div></div>
-<div class="ctl">${touche('pp', 'pause', 'Pause')}${touche('son', 'coupe', 'Son')}${touche('qual', 'reglages', 'Qualité')}${touche('fav', 'favori', 'Favori')}${touche('plein', 'plein', 'Grand écran')}${touche('off', 'fermer', 'Éteindre')}</div></div>`;
+<div class="ctl">${touche('pp', 'pause', 'Pause')}${touche('vm', 'moins', 'Moins fort')}${touche('son', 'coupe', 'Son')}${touche('vp', 'plus', 'Plus fort')}${touche('qual', 'reglages', 'Qualité')}${touche('fav', 'favori', 'Favori')}${touche('plein', 'plein', 'Grand écran')}${touche('off', 'fermer', 'Éteindre')}</div></div>`;
 /* La télévision affichée en ce moment : le bouton « Couper le son » agit sur elle. */
 let ACTIVE = null;
 export const tele = () => ACTIVE;
@@ -80,7 +80,7 @@ export async function brancher(boite, lien, dit = () => {}) {
   } else { v.src = r.url; v.onerror = () => { if (mort) return; dit('Le signal est coupé. Il revient dès qu’il est rétabli.'); setTimeout(() => { if (!mort) { v.src = r.url; v.play().catch(() => {}); } }, 8000); }; }
   v.onplaying = () => dit('');
   v.play().catch(() => {});
-  return { P: { isMuted: () => v.muted, mute: () => { v.muted = true; }, unMute: () => { v.muted = false; }, setVolume: () => { v.volume = 1; }, playVideo: () => v.play().catch(() => {}), pauseVideo: () => v.pause() }, fin: () => { mort = true; h?.destroy(); v.pause(); v.removeAttribute('src'); v.load(); } };
+  return { P: { isMuted: () => v.muted, mute: () => { v.muted = true; }, unMute: () => { v.muted = false; }, setVolume: n => { v.volume = n / 100; }, playVideo: () => v.play().catch(() => {}), pauseVideo: () => v.pause() }, fin: () => { mort = true; h?.destroy(); v.pause(); v.removeAttribute('src'); v.load(); } };
 }
 
 /* Installe la télévision dans une page. Rend une fonction pour l'éteindre. */
@@ -94,6 +94,7 @@ export function allumer(racine) {
   if (sessionStorage.tv === '1') allumee();
   q('.vw b').textContent = NOMBRE; dispatchEvent(new Event('tv-vue'));
   let P = null, mort = false, tenu = false, cede = false, cur = '', dernier = 0, annonce = null, ecoute = null;
+  const son = new Audio(); son.volume = niveau() / 100;
   const fin = [() => taches.forEach(clearInterval)];
   const tk = t => q('.tk').textContent = t;
   taches.push(setInterval(() => q('.dt').textContent = new Date(Date.now() + decal).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), 1000));
@@ -102,10 +103,14 @@ export function allumer(racine) {
   const estMuet = () => !P?.isMuted || P.isMuted();
   const majSon = () => { q('[data-t=son]').innerHTML = `${icone(estMuet() ? 'coupe' : 'son')} <span>${estMuet() ? 'Mettre le son' : 'Couper le son'}</span>`; dispatchEvent(new Event('tv-etat')); };
   const muet = () => { if (P?.mute) { P.mute(); annonce?.pause(); setTimeout(majSon, 150); } };
-  const sonner = () => { if (!P?.unMute || cede) return; dispatchEvent(new Event('tv-son')); P.unMute(); P.setVolume(100); if (!tenu) P.playVideo(); setTimeout(majSon, 150); };
+  const sonner = () => { if (!P?.unMute || cede) return; dispatchEvent(new Event('tv-son')); P.unMute(); P.setVolume(niveau()); if (!tenu) P.playVideo(); setTimeout(majSon, 150); };
   /* Premier toucher sur la page : la télévision prend le son, sauf si la personne l'a coupé. */
   const toucher = e => { if (!muette() && !cede && P && estMuet() && !e.target.closest?.('.ctl,#snd,.v,a,button,input,select,textarea,dialog,#lecteur,#intro')) sonner(); };
   addEventListener('pointerdown', toucher); fin.push(() => removeEventListener('pointerdown', toucher));
+  const volume = () => { P?.setVolume?.(niveau()); son.volume = niveau() / 100; };
+  addEventListener('volume', volume); fin.push(() => removeEventListener('volume', volume));
+  /* Le téléphone a démarré la TV sans le son alors que la personne l'a allumée : on insiste un peu. */
+  const insister = () => { for (const d of [700, 1800, 3500]) setTimeout(() => { if (!mort && P && !muette() && !cede && !tenu && !document.hidden && navigator.userActivation?.hasBeenActive && estMuet()) sonner(); }, d); };
   const moi = { muet: estMuet, couper: muet, sonner, prete: () => !!P?.unMute };
   ACTIVE = moi; fin.push(() => { if (ACTIVE === moi) ACTIVE = null; });
   const quandMedia = () => { cede = true; muet(); P?.pauseVideo?.(); }, reprise = () => { cede = false; if (!tenu) P?.playVideo?.(); };
@@ -185,7 +190,7 @@ export function allumer(racine) {
       events: {
         onReady: () => { P = p; setTimeout(() => T.classList.add('joue'), 9000); majSon(); regler(); if (!muette() && navigator.userActivation?.hasBeenActive && !document.querySelector('#intro')) sonner(); taches.push(setInterval(regler, 500)); },
         onStateChange: e => {
-          if (e.data === 1) { T.classList.add('joue'); surveiller(); }
+          if (e.data === 1) { if (!T.classList.contains('joue')) insister(); T.classList.add('joue'); surveiller(); }
           if (e.data === 2 && !cede && !document.hidden) { tenu = true; montrerPause(true); }
           if (e.data === 1) { if (cede) { cede = false; dispatchEvent(new Event('tv-son')); } if (tenu) { tenu = false; montrerPause(false); regler(); } }
         }
@@ -196,12 +201,12 @@ export function allumer(racine) {
 
   /* Application quittée, son allumé : la TV continue en audio si la vidéo a un fichier.
      Sinon un message dans la barre du téléphone permet de revenir. */
-  const son = new Audio(); let enSon = null;
+  let enSon = null;
   const quitterSon = () => { if (!enSon) return; enSon = null; son.pause(); son.removeAttribute('src'); if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } };
   const jouerSon = (x, t) => {
     enSon = x; son.src = adresse(x, 'audio'); son.currentTime = t || 0;
     const s = navigator.mediaSession, poser = (src, type) => { if (enSon === x && s && window.MediaMetadata) s.metadata = new MediaMetadata({ title: x.t, artist: 'URHCFocus TV', album: 'URHCFocus', artwork: [{ src, sizes: '512x512', type }] }); };
-    poser(new URL('icone-512.png', location).href, 'image/png'); illustration(x).then(u => poser(u, 'image/jpeg')).catch(() => {});
+    illustration(x).then(u => poser(u, 'image/jpeg')).catch(() => {});
     if (s) for (const [k, f] of [['play', () => son.play()], ['pause', () => son.pause()], ['nexttrack', suite]]) try { s.setActionHandler(k, f); } catch { /* non géré */ }
     return son.play();
   };
@@ -210,9 +215,9 @@ export function allumer(racine) {
   const cacher = () => {
     if (!document.hidden) { if (enSon) { quitterSon(); P?.unMute?.(); } if (P && !tenu && !cede) P.playVideo?.(); return; }
     if (!P || tenu || cede) return;
-    const [x, t] = Q.length && ou ? ou() : [], titre = nomLive || x?.t || '', dit = () => banniere('URHCFocus TV', `${titre ? 'En ce moment : ' + titre + '. ' : ''}Touchez pour revenir.`);
+    const [x, t] = Q.length && ou ? ou() : [], titre = nomLive || x?.t || '', dit = () => (x ? illustration(x).catch(() => '') : Promise.resolve('')).then(i => banniere('URHCFocus TV', `${titre ? 'En ce moment : ' + titre + '. ' : ''}Touchez pour revenir dans l’application.`, i));
     if (!x?.audio || t >= x.s || estMuet() || !lire('ecran', true)) return void dit();
-    jouerSon(x, t).then(() => P?.mute?.()).catch(() => { quitterSon(); dit(); });
+    jouerSon(x, t).then(() => { P?.mute?.(); dit(); }).catch(() => { quitterSon(); dit(); });
   };
   document.addEventListener('visibilitychange', cacher); fin.push(() => { document.removeEventListener('visibilitychange', cacher); quitterSon(); });
 
@@ -229,6 +234,7 @@ export function allumer(racine) {
       return;
     }
     if (!P) return;
+    if (a === 'vm' || a === 'vp') { if (!volumeLibre) return dire('Réglez le son avec les boutons de votre téléphone.'); changerNiveau(niveau() + (a === 'vp' ? 10 : -10)); ecrire('off', 0); if (estMuet()) sonner(); return dire('Son : ' + niveau() + ' %'); }
     if (a === 'son') { const m = P.isMuted(); ecrire('off', m ? 0 : 1); m ? sonner() : muet(); }
     if (a === 'pp') { tenu = !tenu; montrerPause(tenu); tenu ? P.pauseVideo() : P.playVideo(); }
     if (a === 'fav' && cur) { const o = favori(cur); q('[data-t=fav]').classList.toggle('actif', o); dire(o ? 'Ajouté à vos favoris.' : 'Retiré de vos favoris.'); }

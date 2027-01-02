@@ -94,19 +94,38 @@ export function hasard(graine) {
 }
 export const melanger = (L, r = Math.random) => { const a = [...L]; for (let i = a.length; i > 1;) { const j = r() * i-- | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+/* Le volume de l'application, le même pour la TV et pour le lecteur. L'iPhone ne le laisse régler qu'avec ses propres boutons. */
+export const niveau = () => lire('vol', 100);
+export const volumeLibre = (() => { const a = new Audio(); a.volume = .5; return a.volume === .5; })();
+export function changerNiveau(n) { ecrire('vol', Math.max(0, Math.min(100, Math.round(n)))); dispatchEvent(new Event('volume')); }
+if (niveau() < 10) ecrire('vol', 50);
+
 /* Quand on quitte l'application pendant une lecture que le téléphone n'annonce pas lui-même (la TV, YouTube),
    un petit message reste dans la barre du haut : le toucher ramène ici. */
 const TAG = 'urhc-lecture';
 export const attente = { invite: false };
 export function autoriserBanniere() {
-  if (!window.Notification || !navigator.serviceWorker || Notification.permission !== 'default' || attente.invite || !matchMedia('(pointer:coarse)').matches || Date.now() < lire('notif', 0)) return;
-  ecrire('notif', Date.now() + 7 * 864e5);
+  if (!window.Notification || !navigator.serviceWorker || Notification.permission !== 'default' || !matchMedia('(pointer:coarse)').matches || Date.now() < lire('notif', 0)) return;
+  /* L'installation se propose d'abord : la question attend un peu, pour ne pas en montrer deux à la fois. */
+  if (attente.invite) { attente.invite = false; return void setTimeout(autoriserBanniere, 15000); }
+  ecrire('notif', Date.now() + 2 * 864e5);
   Notification.requestPermission().catch(() => {});
 }
 export async function banniere(titre, texte, image) {
   if (!window.Notification || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
   const r = await navigator.serviceWorker.ready;
-  if (document.hidden) r.showNotification(titre, { body: texte, icon: image || 'icone-192.png', badge: 'badge.png', tag: TAG, silent: true, data: { url: location.href } }).catch(() => {});
+  if (document.hidden) r.showNotification(titre, { body: texte, icon: image || 'icone-192.png', ...(image && { image }), badge: 'badge.png', tag: TAG, silent: true, requireInteraction: true, data: { url: location.href } }).catch(() => {});
 }
-const retirerBanniere = async () => { if (window.Notification?.permission !== 'granted') return; const r = await navigator.serviceWorker?.getRegistration(); (await r?.getNotifications({ tag: TAG }))?.forEach(n => n.close()); };
+export const retirerBanniere = async () => { if (window.Notification?.permission !== 'granted') return; const r = await navigator.serviceWorker?.getRegistration(); (await r?.getNotifications({ tag: TAG }))?.forEach(n => n.close()); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) retirerBanniere().catch(() => {}); });
+
+/* Touche Ctrl coincée ou touchée sans le vouloir : la molette défile, elle ne grossit pas la page.
+   Ctrl et + ou -, et le pincement à deux doigts, marchent toujours. */
+addEventListener('wheel', e => {
+  if (!e.ctrlKey || e.deltaMode === 0 && Math.abs(e.deltaY) < 40) return;
+  e.preventDefault();
+  const pas = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? innerHeight : 1);
+  let b = e.target instanceof Element ? e.target : null;
+  while (b && b !== document.body && b !== document.documentElement && !(b.scrollHeight > b.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(b).overflowY))) b = b.parentElement;
+  (b && b !== document.body ? b : document.scrollingElement).scrollBy({ top: pas, behavior: 'instant' });
+}, { passive: false });

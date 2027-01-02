@@ -50,7 +50,7 @@ async function copier(url, cache, signal, suivi) {
 }
 
 /* L'image suit le fichier, pour rester visible sans connexion. */
-const garderImage = async (v, cache) => { const u = vignette(v); if (!/^https:/.test(u)) return; try { const r = await fetch(u, { mode: 'cors', credentials: 'omit' }); if (r.ok) await (await caches.open(cache)).put(u, r); } catch { /* le logo la remplace */ } };
+export const garderImage = async (v, cache) => { const u = vignette(v); if (!/^https:/.test(u)) return; try { const r = await fetch(u, { mode: 'cors', credentials: 'omit' }); if (r.ok) await (await caches.open(cache)).put(u, r); } catch { /* le logo la remplace */ } };
 const taille = url => fetch(url, { method: 'HEAD' }).then(r => r.ok ? +r.headers.get('content-length') || 0 : 0).catch(() => 0);
 
 /* Le choix de la qualité, avec le poids de chacune. Le même partout : télécharger ou exporter. */

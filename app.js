@@ -1,8 +1,8 @@
 /* URHCFocus : navigation sans rechargement, pages, accueil qui change, musique d'ambiance. */
 import { addDoc, collection, doc, getDoc, getDocs, query, where } from './firebase.js';
 import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, quand, whatsapp, courriel, confirmer, norm, muette, attente } from './base.js';
-import { CFG, enVue, enDirect, bientot, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, compteurs, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
-import { ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause, repetition, repeter, melange } from './lecteur.js';
+import { CFG, enVue, enDirect, bientot, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, compteurs, seulAudio, marqueAudio, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
+import { agrandir, ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause, repetition, repeter, melange } from './lecteur.js';
 import { embellir, qualite } from './image.js';
 import { pourVous, connait, profil } from './gouts.js';
 import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde, attendues, oublierAttente, guetter } from './horsligne.js';
@@ -300,7 +300,7 @@ const PAGE = {
       vues: () => { const W = lire('vus', {}), S = lire('saved', {}), H = historique().map(h => t(h.id) || W[h.id] || S[h.id]).filter(Boolean); return [...H, ...dejaVues().filter(v => !H.some(x => x.id === v.id))]; },
       fav: () => lire('fav', []).map(i => t(i) || lire('saved', {})[i] || lire('vus', {})[i]).filter(Boolean)
     };
-    const ligne = v => { const g = garde(v.id), la = Object.keys(g), s = la.length || aFichier(v), h = historique().find(x => x.id === v.id), a = h?.d ? Math.min(100, h.t / h.d * 100) : 0, im = vignette(v); return `<article class="v rang dl${la.length ? '' : ' loin'}${s ? '' : ' seul'}" data-id="${esc(v.id)}"><a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" src="${esc(im)}" alt="" width="320" height="180">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span><span class="lib"><b>${esc(v.t)}</b>${la.length || sous(v) ? `<small>${la.length ? `${icone(g.video ? 'video' : 'casque', 'mini-ic')} ${poids(la.reduce((n, k) => n + (g[k].taille || 0), 0)) || 'Sur l’appareil'}` : esc(sous(v))}</small>` : ''}</span></a>${s ? `<button class="rond ec" aria-label="Écouter">${icone('casque')}</button>` : ''}<button class="rond points" aria-label="Options">${icone('points')}</button></article>`; };
+    const ligne = v => { const g = garde(v.id), la = Object.keys(g), s = la.length || aFichier(v), h = historique().find(x => x.id === v.id), a = h?.d ? Math.min(100, h.t / h.d * 100) : 0, im = vignette(v); return `<article class="v rang dl${la.length ? '' : ' loin'}${s ? '' : ' seul'}" data-id="${esc(v.id)}"><a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" src="${esc(im)}" alt="" width="320" height="180">` : ''}${seulAudio(v) || la.length && !g.video ? marqueAudio() : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span><span class="lib"><b>${esc(v.t)}</b>${la.length || sous(v) ? `<small>${la.length ? `${icone(g.video ? 'video' : 'casque', 'mini-ic')} ${poids(la.reduce((n, k) => n + (g[k].taille || 0), 0)) || 'Sur l’appareil'}` : esc(sous(v))}</small>` : ''}</span></a>${s ? `<button class="rond ec" aria-label="Écouter">${icone('casque')}</button>` : ''}<button class="rond points" aria-label="Options">${icone('points')}</button></article>`; };
     const tracer = async () => {
       L = listes[o]();
       $$('.onglets-b button', m).forEach(b => { b.setAttribute('aria-pressed', b.dataset.o === o); $('em', b).textContent = listes[b.dataset.o]().length || ''; });
@@ -520,4 +520,6 @@ if ('serviceWorker' in navigator) {
   W.addEventListener('controllerchange', () => { if (!avant) return avant = true; neuve = true; appliquer(); });
   document.addEventListener('visibilitychange', () => { appliquer(); if (!document.hidden) W.getRegistration().then(r => r?.update()).catch(() => {}); });
   W.register('sw.js').catch(() => {});
+  /* On revient par le message du téléphone : le lecteur s'ouvre en grand. */
+  W.addEventListener('message', e => { if (e.data === 'agrandir' && enLecture() && !estPlein()) agrandir(); });
 }

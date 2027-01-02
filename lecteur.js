@@ -1,9 +1,9 @@
 /* Le lecteur : vidéo de l'Église, audio (écran éteint compris) ou YouTube.
    Il reste ouvert en petit pendant qu'on parcourt le site. */
 import { addDoc, collection } from './firebase.js';
-import { db, $, $$, esc, icone, dire, feuille, lire, ecrire, nombre, duree, courriel, melanger, SITE, poids, banniere, autoriserBanniere, exact } from './base.js';
-import { TOUT, aFichier, aVideo, vignette, lien, sous, ilya, adresse, estFavori, favori, noter, position, compter, compteExact, trouver, videosDeSuite, enVue, relancee } from './donnees.js';
-import { source, garde, garderVue, proposer, exporter, retirer, enCours, annuler, bus, telecharges, dejaVues, mettreEnAttente, preparer } from './horsligne.js';
+import { db, $, $$, esc, icone, dire, feuille, lire, ecrire, nombre, duree, courriel, melanger, SITE, poids, banniere, autoriserBanniere, retirerBanniere, exact, niveau, changerNiveau, volumeLibre } from './base.js';
+import { TOUT, aFichier, aVideo, vignette, lien, sous, ilya, adresse, seulAudio, estFavori, favori, noter, position, compter, compteExact, trouver, videosDeSuite, enVue, relancee } from './donnees.js';
+import { garderImage, source, garde, garderVue, proposer, exporter, retirer, enCours, annuler, bus, telecharges, dejaVues, mettreEnAttente, preparer } from './horsligne.js';
 import { profil } from './gouts.js';
 import { qualite, QUALITES, cadrer, choisirQualite, surveiller } from './image.js';
 
@@ -29,12 +29,14 @@ function batir() {
   L.setAttribute('aria-label', 'Lecteur');
   L.innerHTML = `<div class="ecran">
 <div class="scene"><video playsinline preload="metadata"></video><div class="yt"><div id="cadre-yt"></div></div>
-<div class="platine"><img alt=""><span class="ondes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
+<button class="avec-son" hidden>${icone('son')} <b>Touchez pour le son</b></button>
+<div class="platine"><span class="est-audio">${icone('casque')} Audio</span><img alt=""><span class="ondes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
 <img class="marque" src="logo-focus.webp" alt="" draggable="false"><button class="rond agr" aria-label="Plein écran">${icone('plein')}</button><p class="panne" hidden></p></div>
 <button class="rond reduire" aria-label="Réduire le lecteur">${icone('reduire')}</button><button class="rond stop" aria-label="Fermer le lecteur">${icone('fermer')}</button></div>
 <div class="barre"><img class="mini-im" alt="" width="52" height="52"><button class="titre-mini"></button><button class="rond jp" aria-label="Lire ou mettre en pause">${icone('pause')}</button><button class="rond sm" aria-label="Suivant">${icone('suivant')}</button><button class="rond stop" aria-label="Fermer le lecteur">${icone('fermer')}</button></div>
 <div class="console"><input type="range" class="piste" min="0" max="1000" value="0" aria-label="Position"><div class="temps-l"><span class="t0">0:00</span><span class="t1">0:00</span></div>
 <div class="touches"><button class="rond" data-c="prec" aria-label="Précédent">${icone('precedent')}</button><button class="rond" data-c="recul" aria-label="Reculer de 10 secondes">${icone('recul')}</button><button class="rond gros jp" aria-label="Lire ou mettre en pause">${icone('pause')}</button><button class="rond" data-c="avance" aria-label="Avancer de 30 secondes">${icone('avance')}</button><button class="rond" data-c="suiv" aria-label="Suivant">${icone('suivant')}</button></div>
+<div class="volume${volumeLibre ? '' : ' fixe'}" role="group" aria-label="Volume du son"><button class="rond" data-c="muet" aria-label="Couper le son">${icone('son')}</button><button class="rond" data-c="moins" aria-label="Diminuer le son">${icone('moins')}</button><input type="range" class="piste" id="vol" min="0" max="100" aria-label="Volume du son"><button class="rond" data-c="plus" aria-label="Augmenter le son">${icone('plus')}</button><b></b></div>
 <div class="outils"><button data-c="alea">${icone('hasard')}<span>Mélanger</span></button><button data-c="rep">${icone('repeter')}<span>Répéter</span></button><button data-c="pass">${icone('passage')}<span>Passage</span></button><button data-c="vitesse"><b>1×</b><span>Vitesse</span></button><button data-c="nuit">${icone('lune')}<span>Arrêt</span></button></div>
 <button class="qualite" data-c="qualite">${icone('reglages')}<span>Qualité de l’image</span><b></b></button>
 <div class="passage" hidden><button data-p="a">Début <b></b></button><button data-p="b">Fin <b></b></button><button class="rond" data-p="x" aria-label="Enlever le passage">${icone('fermer')}</button><p role="status"></p></div></div>
@@ -54,8 +56,11 @@ function batir() {
   for (const i of [$('.platine img', L), $('.mini-im', L)]) i.onerror = () => { if (!i.src.endsWith('logo-focus.webp')) i.src = 'logo-focus.webp'; };
   $('.titre-mini', L).onclick = agrandir;
   $$('.jp', L).forEach(b => b.onclick = basculer);
+  $('#vol', L).oninput = e => { coupe = false; changerNiveau(+e.target.value); };
+  addEventListener('volume', appliquerSon);
+  $('.avec-son', L).onclick = () => { coupe = false; appliquerSon(); yt?.playVideo?.(); $('.avec-son', L).hidden = true; };
   $('.piste', L).oninput = e => aller(e.target.value / 1000 * longueur());
-  $('.console', L).onclick = e => ({ recul: () => aller(temps() - 10), avance: () => aller(temps() + 30), prec: precedent, suiv: () => suivant(), vitesse: vitesse, nuit: minuterie, alea: melangerListe, rep: repeter, pass: ouvrirPassage, qualite: changerQualite })[e.target.closest('[data-c]')?.dataset.c]?.();
+  $('.console', L).onclick = e => ({ recul: () => aller(temps() - 10), avance: () => aller(temps() + 30), prec: precedent, suiv: () => suivant(), vitesse: vitesse, nuit: minuterie, alea: melangerListe, rep: repeter, pass: ouvrirPassage, qualite: changerQualite, muet: () => { coupe = !coupe; appliquerSon(); }, moins: () => plusFort(-10), plus: () => plusFort(10) })[e.target.closest('[data-c]')?.dataset.c]?.();
 
   for (const m of [mv, ma]) {
     m.addEventListener('play', () => { if (m !== media()) return; signal(); etat(); });
@@ -79,15 +84,16 @@ function batir() {
   document.addEventListener('visibilitychange', () => {
     if (!v || document.pictureInPictureElement) return;
     if (document.hidden) {
-      if (!jouait || relais || mode === 'audio') return;
-      const t = temps(), prevenir = () => illustration(v).catch(() => '').then(i => banniere(v ? v.t : 'URHCFocus', 'Touchez pour revenir à votre vidéo.', i));
+      if (!jouait || relais) return;
+      if (mode === 'audio') return prevenir();
+      const t = temps();
       if (!lire('ecran', true) || mode === 'yt' && !aFichier(v)) return prevenir();
       relais = true; ma.src = mode === 'yt' ? adresse(v, 'audio') : src; ma.currentTime = t; ma.playbackRate = lire('vit', 1);
       ma.play().then(() => { mv.pause(); if (mode === 'yt') yt?.pauseVideo?.(); session(); }).catch(() => { relais = false; prevenir(); });
     } else if (relais) {
       const t = ma.currentTime, p = !ma.paused;
       relais = false; ma.pause(); ma.removeAttribute('src'); ma.load();
-      if (mode === 'yt') { if (!yt) return ouvrirYT(v, t); yt.seekTo?.(t, true); if (p) yt.playVideo?.(); return; }
+      if (mode === 'yt') { if (!yt) return ouvrirYT(v, t); yt.seekTo?.(t, true); if (p) { appliquerSon(); yt.playVideo?.(); } return; }
       mv.currentTime = t; if (p) mv.play().catch(() => {});
     }
   });
@@ -96,10 +102,34 @@ function batir() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* réglage facultatif */ }
 }
 
+/* ---------- Le son ---------- */
+let coupe = false;
+function appliquerSon() {
+  const n = niveau();
+  for (const m of [mv, ma]) { m.volume = n / 100; m.muted = coupe; }
+  if (yt?.setVolume) { yt.setVolume(n); coupe ? yt.mute() : yt.unMute(); }
+  if (!L) return;
+  const z = $('.volume', L), c = coupe || !n, b = $('[data-c=muet]', z);
+  $('#vol', z).value = n; $('#vol', z).style.setProperty('--p', n + '%'); z.lastElementChild.textContent = c ? 'Coupé' : n + ' %';
+  $('use', b).setAttribute('href', 'icones.svg#' + (c ? 'coupe' : 'son')); b.setAttribute('aria-label', c ? 'Remettre le son' : 'Couper le son');
+}
+function plusFort(k) { coupe = false; changerNiveau(niveau() + k); }
+/* Le téléphone peut faire démarrer YouTube sans le son : on le rallume, et s'il refuse on propose un gros bouton. */
+function verifierSon(x, essais = 0) {
+  if (v !== x || !surYT() || document.hidden) return;
+  const e = yt?.getPlayerState?.(), muet = yt?.isMuted?.();
+  if (!coupe && muet) yt.unMute();
+  if (essais === 5 && e !== 1 && e !== 3 && e !== 2) { yt?.mute?.(); yt?.playVideo?.(); $('.avec-son', L).hidden = false; return; }
+  if (essais >= 6) { $('.avec-son', L).hidden = coupe || !muet; return; }
+  setTimeout(() => verifierSon(x, essais + 1), 500);
+}
+/* Le message du téléphone : on le touche, on revient dans l'application. */
+function prevenir() { const x = v; if (x) illustration(x).catch(() => '').then(i => v === x && banniere(x.t, (mode === 'audio' ? 'Audio en cours. ' : 'En lecture. ') + 'Touchez pour revenir dans l’application.', i)); }
+
 /* ---------- Ouvrir ---------- */
-/* La meilleure source pour la qualité voulue : notre fichier s'il est assez fin, sinon YouTube. */
+/* Notre fichier d'abord : le son part tout de suite et continue quand on quitte. YouTube sert pour la haute qualité, ou s'il n'y a pas de fichier. */
 const illisibles = new Set();
-const assez = x => { const q = qualite(x.id); return q === 'eco' || (x.h || 360) >= (q === 'haute' ? 720 : 480); };
+const assez = x => { const q = qualite(x.id); return q !== 'haute' || x.h >= 720; };
 const mieuxSurYT = (x, g) => aVideo(x) && /^[\w-]{11}$/.test(x.id) && navigator.onLine && !illisibles.has(x.id) && !assez(x) && !(g.video && qualite(x.id) !== 'haute');
 export async function ouvrir(x, { mode: m, suite: s, plein = true, depuis, liste, suivi } = {}) {
   if (!x) return;
@@ -126,10 +156,12 @@ export async function ouvrir(x, { mode: m, suite: s, plein = true, depuis, liste
   mv.poster = im;
   dessiner();
   signal();
+  $('.avec-son', L).hidden = true; appliquerSon();
+  garderImage(x, 'images');
+  if (!suivi) autoriserBanniere();
   compteExact(x).catch(() => {}).then(() => compter(x, 'views'));
   const t = depuis ?? (memoire || position(x.id));
   if (m === 'yt') {
-    if (!suivi) autoriserBanniere();
     /* Application quittée : la suite commence directement en audio. */
     if (document.hidden && aFichier(x) && lire('ecran', true)) { relais = true; ma.src = adresse(x, 'audio'); ma.playbackRate = lire('vit', 1); if (t) ma.currentTime = t; ma.play().catch(() => etat()); return session(); }
     return ouvrirYT(x, t);
@@ -169,10 +201,10 @@ async function ouvrirYT(x, t) {
   cadre.regler(qualite(x.id));
   yt = new YT.Player(h, {
     videoId: x.id, width: '100%', height: '100%',
-    playerVars: { autoplay: 1, controls: 0, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3, start: Math.floor(t || 0) },
+    playerVars: { autoplay: 0, controls: 0, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3, start: Math.floor(t || 0) },
     events: {
-      onReady: e => e.target.playVideo(),
-      onStateChange: e => { if (e.data === 1) { signal(); surveiller(); } if (e.data === 0) termine(); etat(); },
+      onReady: e => { if (v !== x) return; appliquerSon(); e.target.playVideo(); verifierSon(x); },
+      onStateChange: e => { if (e.data === 1) { signal(); surveiller(); if (!coupe && yt?.isMuted?.()) verifierSon(x, 3); } if (e.data === 0) termine(); etat(); },
       onError: () => { illisibles.add(x.id); if (v === x && aFichier(x)) return ouvrir(x, { suivi: true }); panne('Cette vidéo n’est plus lisible ici. Elle a peut-être été retirée de YouTube.'); }
     }
   });
@@ -324,23 +356,27 @@ function etat() {
 /* Barre de notification et écran verrouillé : titre, image et boutons du téléphone.
    L'image est fabriquée sur l'appareil, pour s'afficher aussi sans connexion ; à défaut, le logo. */
 const IMAGES = new Map();
-export async function illustration(x) {
-  if (IMAGES.has(x.id)) return IMAGES.get(x.id);
-  const lire1 = async u => createImageBitmap(await (await fetch(u, { mode: 'cors', credentials: 'omit' })).blob());
-  const logo = () => lire1('icone-512.png'), u = vignette(x), i = u ? await lire1(u).catch(logo) : await logo();
+export async function illustration(x, audio = seulAudio(x) || v === x && mode === 'audio') {
+  const cle = x.id + (audio ? '-a' : '');
+  if (IMAGES.has(cle)) return IMAGES.get(cle);
+  /* L'image déjà gardée sur l'appareil d'abord : elle reste visible sans connexion. */
+  const lire1 = async u => createImageBitmap(await (await caches.match(u).catch(() => null) || await fetch(u, { mode: 'cors', credentials: 'omit' })).blob());
+  let perdue = false; const logo = () => { perdue = !!u; return lire1('icone-512.png'); }, u = vignette(x), i = u ? await lire1(u).catch(logo) : await logo();
   const c = Object.assign(document.createElement('canvas'), { width: 512, height: 512 }), g = c.getContext('2d'), k = Math.max(512 / i.width, 512 / i.height), l = Math.min(512 / i.width, 512 / i.height);
   g.drawImage(i, (512 - i.width * k) / 2, (512 - i.height * k) / 2, i.width * k, i.height * k);
   if (i.width !== i.height) { g.fillStyle = '#1a0000cc'; g.fillRect(0, 0, 512, 512); g.drawImage(i, (512 - i.width * l) / 2, (512 - i.height * l) / 2, i.width * l, i.height * l); }
+  if (audio) { g.fillStyle = '#d4af5a'; g.fillRect(0, 412, 512, 100); g.fillStyle = '#1a0000'; g.font = '700 64px Montserrat, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('AUDIO', 256, 464); }
   const d = c.toDataURL('image/jpeg', .85);
   if (IMAGES.size > 20) IMAGES.clear();
-  IMAGES.set(x.id, d);
+  if (!perdue) IMAGES.set(cle, d);
   return d;
 }
 function session() {
-  const s = navigator.mediaSession, x = v;
+  const s = navigator.mediaSession, x = v, audio = mode === 'audio';
+  if (document.hidden) prevenir();
   if (!s || !window.MediaMetadata) return;
-  const poser = (src, type) => { s.metadata = new MediaMetadata({ title: x.t, artist: sous(x) || 'URHCFocus', album: 'URHCFocus', artwork: [{ src, sizes: '512x512', type }] }); };
-  poser(IMAGES.get(x.id) || new URL('icone-512.png', location).href, IMAGES.has(x.id) ? 'image/jpeg' : 'image/png');
+  const poser = (src, type) => { s.metadata = new MediaMetadata({ title: x.t, artist: (audio ? 'Audio • ' : '') + (sous(x) || 'URHCFocus'), album: 'URHCFocus', artwork: [{ src, ...(type && { sizes: '512x512', type }) }] }); };
+  vignette(x) && navigator.onLine ? poser(vignette(x)) : poser(new URL('icone-512.png', location).href, 'image/png');
   illustration(x).then(u => v === x && poser(u, 'image/jpeg')).catch(() => {});
   const a = { play: basculer, pause: basculer, seekbackward: () => aller(temps() - 10), seekforward: () => aller(temps() + 30), previoustrack: precedent, nexttrack: () => suivant(), seekto: e => aller(e.seekTime), stop: fermer };
   for (const [k, f] of Object.entries(a)) try { s.setActionHandler(k, f); } catch { /* non géré par ce téléphone */ }
@@ -360,9 +396,10 @@ export function reduireVue() {
   document.documentElement.classList.remove('fige');
 }
 export function reduire() { history.state?.lecteur ? history.back() : reduireVue(); }
-function agrandir() { montrer(); }
+export function agrandir() { montrer(); }
 export function fermer() {
   const p = estPlein();
+  retirerBanniere().catch(() => {});
   retenir(); couper();
   L.hidden = true; L.classList.remove('mini', 'plein', 'joue');
   document.documentElement.classList.remove('fige');
@@ -382,7 +419,7 @@ function bouton(x) {
 }
 function dessiner() {
   const f = aFichier(v), g = garde(v.id);
-  $('.titre-mini', L).innerHTML = `<b>${esc(v.t)}</b>${sous(v) ? `<small>${esc(sous(v))}</small>` : ''}`;
+  $('.titre-mini', L).innerHTML = `<b>${esc(v.t)}</b>${mode === 'audio' ? `<small>${icone('casque', 'mini-ic')} Audio</small>` : sous(v) ? `<small>${esc(sous(v))}</small>` : ''}`;
   $('.fiche', L).innerHTML = `<h2>${esc(v.t)}</h2>
 ${f && aVideo(v) ? `<div class="bascule" role="group" aria-label="Mode de lecture"><button data-a="video" aria-pressed="${mode !== 'audio'}">${icone('video')} Regarder</button><button data-a="audio" aria-pressed="${mode === 'audio'}">${icone('casque')} Version audio</button></div>` : ''}
 ${sous(v) ? `<p class="range">${esc(sous(v))}</p>` : ''}<div class="ligne-c"><div class="actions"><button data-a="aime" class="${lire('l' + v.id, 0) ? 'actif' : ''}" aria-label="J’aime">${icone('coeur')}<span>${exact(v.l)}</span></button><button data-a="fav" class="${estFavori(v.id) ? 'actif' : ''}">${icone('favori')}<span>Favori</span></button><button data-a="dl"></button><button data-a="part">${icone('partage')}<span>Partager</span></button><button data-a="autres">${icone('points')}<span>Plus</span></button></div></div>
