@@ -1,0 +1,187 @@
+/* Sans connexion : téléchargements choisis, vidéos gardées après lecture, export.
+   « media »     : ce que la personne a téléchargé. Reste jusqu'à ce qu'elle le retire.
+   « vus-media » : ce qu'elle a regardé. Gardé tout seul, les plus anciens laissent la place. */
+import { lire, ecrire, dire, poids, feuille, icone, esc, $, $$ } from './base.js';
+import { adresse, aFichier, aVideo } from './donnees.js';
+import { peut, inviter, pasEncore } from './soutien.js';
+
+export const bus = new EventTarget();
+const annoncer = (id, x) => bus.dispatchEvent(new CustomEvent('etat', { detail: { id, ...x } }));
+const encours = new Map();
+export const enCours = id => encours.get(id);
+export const LIMITE = () => lire('limite', 500) * 1e6;
+
+/* Anciennes versions du site : une entrée sans détail était une vidéo entière. */
+const fiche = v => v && (v.dl || (v.url ? { video: { cle: v.url, taille: 0, date: 0 } } : {}));
+export const garde = id => ({ ...lire('vus', {})[id]?.dl, ...fiche(lire('saved', {})[id]) });
+export const telecharges = () => Object.values(lire('saved', {})).map(v => ({ ...v, dl: fiche(v) })).sort((a, b) => dateDe(b) - dateDe(a));
+export const dejaVues = () => Object.values(lire('vus', {})).sort((a, b) => dateDe(b) - dateDe(a));
+const dateDe = v => Math.max(0, ...Object.values(v.dl || {}).map(x => x.date || 0));
+
+async function chercher(cle) {
+  for (const c of ['media', 'vus-media']) { const r = await (await caches.open(c)).match(cle); if (r) return r; }
+}
+
+/* Où lire ce contenu ? Le fichier de l'appareil s'il existe, sinon l'adresse en ligne. */
+export async function source(v, type) {
+  const g = garde(v.id);
+  for (const t of type === 'audio' ? ['audio', 'video'] : ['video']) {
+    const x = g[t];
+    if (!x) continue;
+    const r = await chercher(x.cle).catch(() => null);
+    if (r) return { src: URL.createObjectURL(await r.blob()), local: true };
+  }
+  return aFichier(v) ? { src: adresse(v, type, leger() ? 'leger' : ''), local: false } : null;
+}
+export const leger = () => lire('leger', true);
+
+async function copier(url, cache, signal, suivi) {
+  let r = await fetch(url, { signal });
+  if (!r.ok) throw Error('introuvable');
+  const total = +r.headers.get('content-length') || 0;
+  let recu = 0;
+  const compteur = new TransformStream({ transform(m, c) { recu += m.length; suivi?.(recu, total); c.enqueue(m); } });
+  const type = r.headers.get('content-type') || 'video/mp4';
+  await (await caches.open(cache)).put(url, new Response(r.body.pipeThrough(compteur), { headers: { 'content-type': type } }));
+  if (total && recu < total) { await (await caches.open(cache)).delete(url); throw Error('coupure'); }
+  return recu;
+}
+
+const taille = url => fetch(url, { method: 'HEAD' }).then(r => r.ok ? +r.headers.get('content-length') || 0 : 0).catch(() => 0);
+
+/* Le choix vidéo ou audio, avec le poids de chacun. */
+export function proposer(v) {
+  if (!aFichier(v)) return pasEncore(v, 'video');
+  if (!peut('telecharger')) return inviter('telecharger');
+  const g = lire('saved', {})[v.id]?.dl || {};
+  const choix = [];
+  if (aVideo(v)) {
+    if (v.leger) choix.push(['video', v.leger, 'Vidéo légère', 'Convient à un téléphone et économise vos mégas', 'video']);
+    choix.push(['video', v.url, v.leger ? 'Vidéo nette' : 'Vidéo', 'Pour un grand écran', 'video']);
+  }
+  choix.push(['audio', v.audio || v.url, 'Audio', 'S’écoute écran éteint, avec ou sans connexion', 'casque']);
+  const d = feuille(`<h2>Télécharger</h2><p class="doux">${esc(v.t)}</p><div class="choix">${choix.map(([t, , n, p, i], k) =>
+    `<button data-k="${k}">${icone(i)}<span><b>${n}</b><small>${p}</small></span><em data-p></em></button>`).join('')}</div>
+<p class="doux petit">Le fichier reste dans URHCFocus, page Téléchargements. Vous le retrouvez sans connexion.</p>`);
+  choix.forEach(([, u], k) => taille(u).then(o => { const e = $$('[data-p]', d)[k]; if (e) e.textContent = poids(o); }));
+  $('.choix', d).onclick = e => {
+    const b = e.target.closest('[data-k]');
+    if (!b) return;
+    const [t, u] = choix[b.dataset.k];
+    d.close();
+    if (g[t] && g[t].cle === u) return dire('Déjà dans vos téléchargements.');
+    telecharger(v, t, u);
+  };
+}
+
+const file = [];
+let actif = false;
+export function telecharger(v, type, url = adresse(v, type)) {
+  if (encours.has(v.id)) return dire('Téléchargement déjà en cours.');
+  const x = { v, type, url, part: 0, ctl: new AbortController() };
+  encours.set(v.id, x);
+  file.push(x);
+  annoncer(v.id, { part: 0 });
+  dire('Téléchargement lancé.', 'Voir', () => dispatchEvent(new CustomEvent('aller', { detail: 'telechargements.html' })));
+  navigator.storage?.persist?.().catch(() => {});
+  avancer();
+}
+async function avancer() {
+  if (actif) return;
+  const x = file.shift();
+  if (!x) return;
+  actif = true;
+  const { v, type, url } = x;
+  try {
+    let dernier = 0;
+    const o = await copier(url, 'media', x.ctl.signal, (r, t) => {
+      x.recu = r; x.total = t; x.part = t ? r / t : 0;
+      if (Date.now() - dernier > 250) { dernier = Date.now(); annoncer(v.id, { part: x.part }); }
+    });
+    const m = lire('saved', {}), dl = { ...fiche(m[v.id]), [type]: { cle: url, taille: o, date: Date.now() } }, avant = fiche(m[v.id])?.[type];
+    if (avant && avant.cle !== url) (await caches.open('media')).delete(avant.cle);
+    m[v.id] = { ...v, dl };
+    if (!ecrire('saved', m)) throw Error('plein');
+    dire('« ' + v.t.slice(0, 60) + ' » est sur votre appareil.');
+  } catch (e) {
+    if (e.name === 'AbortError') dire('Téléchargement annulé.');
+    else if (/quota|plein/i.test(e.name + e.message)) dire('Plus assez de place sur l’appareil. Retirez un téléchargement.');
+    else dire('Téléchargement interrompu.', 'Reprendre', () => telecharger(v, type, url));
+  }
+  encours.delete(v.id);
+  actif = false;
+  annoncer(v.id, { fin: true });
+  avancer();
+}
+export function annuler(id) {
+  const x = encours.get(id);
+  if (!x) return;
+  const i = file.indexOf(x);
+  if (i >= 0) { file.splice(i, 1); encours.delete(id); annoncer(id, { fin: true }); } else x.ctl.abort();
+}
+
+export async function retirer(id, ou = 'saved') {
+  const m = lire(ou, {}), dl = fiche(m[id]) || {};
+  delete m[id];
+  ecrire(ou, m);
+  const c = await caches.open(ou === 'saved' ? 'media' : 'vus-media');
+  for (const x of Object.values(dl)) await c.delete(x.cle);
+  annoncer(id, { fin: true });
+}
+
+/* Après une lecture : on garde la vidéo, sans rien demander, pour la revoir sans connexion. */
+const garderEnCours = new Set();
+export async function garderVue(v, type, src) {
+  if (!lire('garder', true) || !/^https?:/.test(src) || garde(v.id)[type] || garderEnCours.has(v.id) || encours.has(v.id)) return;
+  if (navigator.connection?.saveData) return;
+  garderEnCours.add(v.id);
+  try {
+    const prevu = await taille(src);
+    if (prevu > LIMITE()) return;
+    await faireDeLaPlace(prevu);
+    const o = await copier(src, 'vus-media');
+    const m = lire('vus', {});
+    m[v.id] = { ...v, dl: { ...m[v.id]?.dl, [type]: { cle: src, taille: o, date: Date.now() } } };
+    ecrire('vus', m);
+    annoncer(v.id, { vue: true });
+  } catch { /* la lecture continue, on réessaiera à la prochaine */ } finally { garderEnCours.delete(v.id); }
+}
+async function faireDeLaPlace(besoin) {
+  const L = dejaVues();
+  let total = L.reduce((a, v) => a + tailleDe(v), 0);
+  while (L.length && total + besoin > LIMITE()) { const v = L.pop(); total -= tailleDe(v); await retirer(v.id, 'vus'); }
+}
+export const tailleDe = v => Object.values(v.dl || {}).reduce((a, x) => a + (x.taille || 0), 0);
+export const limiter = () => faireDeLaPlace(0);
+
+/* Export : le fichier quitte la plateforme pour le téléphone ou l'ordinateur. Partenaires seulement. */
+export async function exporter(v, type) {
+  if (!aFichier(v)) return pasEncore(v, 'video');
+  if (!peut('exporter')) return inviter('exporter');
+  if (!type && aVideo(v)) {
+    const d = feuille(`<h2>Exporter vers l’appareil</h2><p class="doux">${esc(v.t)}</p><div class="choix"><button data-t="video">${icone('video')}<span><b>Vidéo</b><small>Fichier à garder dans votre galerie</small></span></button><button data-t="audio">${icone('casque')}<span><b>Audio</b><small>Fichier à écouter dans votre lecteur de musique</small></span></button></div>`);
+    $('.choix', d).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { d.close(); exporter(v, b.dataset.t); } };
+    return;
+  }
+  type ??= 'audio';
+  dire('Préparation du fichier…');
+  try {
+    const x = garde(v.id)[type], local = x && await chercher(x.cle);
+    const r = local || await fetch(adresse(v, type));
+    if (!r.ok) throw Error();
+    const b = await r.blob(), ext = ((x?.cle || adresse(v, type)).match(/\.(\w{2,4})(?:\?|$)/) || [0, type === 'audio' ? 'mp3' : 'mp4'])[1];
+    const nom = v.t.replace(/[\\/:*?"<>|#\n]+/g, ' ').trim().slice(0, 80) + ' - URHCFocus.' + ext;
+    const f = new File([b], nom, { type: b.type || (type === 'audio' ? 'audio/mpeg' : 'video/mp4') });
+    /* iPhone ne sait pas enregistrer un lien : on passe par la feuille de partage. */
+    if (/iphone|ipad/i.test(navigator.userAgent) && navigator.canShare?.({ files: [f] })) return void await navigator.share({ files: [f] });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = nom; a.hidden = true; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+    dire('Fichier envoyé dans les téléchargements de l’appareil.');
+  } catch (e) { if (e.name !== 'AbortError') dire('Export impossible. Vérifiez la connexion.'); }
+}
+
+export async function place() {
+  const e = await navigator.storage?.estimate?.().catch(() => null);
+  return { pris: telecharges().reduce((a, v) => a + tailleDe(v), 0), vues: dejaVues().reduce((a, v) => a + tailleDe(v), 0), libre: e ? e.quota - e.usage : 0 };
+}

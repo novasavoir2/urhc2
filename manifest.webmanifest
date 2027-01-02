@@ -1,1 +1,22 @@
-{"name": "URHCFocus", "short_name": "URHCFocus", "start_url": "index.html", "display": "standalone", "background_color": "#3d0000", "theme_color": "#3d0000", "icons": [{"src": "logourhcfocus.png", "sizes": "192x192", "type": "image/png"}, {"src": "logourhcfocus.png", "sizes": "512x512", "type": "image/png"}]}
+{
+  "id": "/index.html",
+  "name": "URHCFocus",
+  "short_name": "URHCFocus",
+  "description": "Chants, prédications et télévision de l’Église URHC, avec ou sans connexion.",
+  "lang": "fr",
+  "start_url": "index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#3d0000",
+  "theme_color": "#3d0000",
+  "categories": ["music", "lifestyle", "entertainment"],
+  "icons": [
+    { "src": "icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icone-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icone-masque.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Mes téléchargements", "url": "telechargements.html" },
+    { "name": "URHCFocus TV", "url": "tv.html" }
+  ]
+}

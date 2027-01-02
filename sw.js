@@ -1,5 +1,55 @@
-const C='focus-v5',F=['index','tv','eglise','medias','fondation','soutenir','contact','apropos','compte','actualites','bibliotheque'].map(n=>n+'.html').concat('logourhc.png','logourhcfocus.png','comite.png','manifest.webmanifest','videos.js?v=7');
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>Promise.allSettled(F.map(f=>c.add(f)))))});
-self.addEventListener('fetch',e=>{const r=e.request,u=new URL(r.url);if(r.method!=='GET'||!(u.origin===location.origin||/gstatic|googleapis\.com\/css|ytimg/.test(r.url)))return;
-const net=()=>fetch(r).then(x=>{if(x.status===200||x.type==='opaque'){const y=x.clone();caches.open(C).then(c=>c.put(r,y))}return x});
-e.respondWith(r.destination==='image'?caches.match(r).then(m=>m||net()):net().catch(()=>caches.match(r,{ignoreSearch:true})))});
+/* Sans connexion : l'application entière est gardée sur l'appareil.
+   Pages et scripts : la version en ligne d'abord, celle de l'appareil si le réseau tarde.
+   Images et polices : celles de l'appareil d'abord. */
+const VERSION = 'urhc-2027-3';
+const COQUE = ['./', 'index.html', 'tv.html', 'eglise.html', 'medias.html', 'fondation.html', 'soutenir.html', 'contact.html', 'actualites.html', 'bibliotheque.html', 'apropos.html', 'compte.html', 'telechargements.html',
+  'style.css', 'app.js', 'base.js', 'donnees.js', 'soutien.js', 'horsligne.js', 'lecteur.js', 'tele.js', 'envoi.js', 'catalogue.js', 'firebase.js', 'firebase-compte.js', 'firebase-5AZ7RTIJ.js', 'firebase-ZC36563D.js',
+  'icones.svg', 'manifest.webmanifest', 'cinzel.woff2', 'montserrat.woff2', 'cinzel-ext.woff2', 'montserrat-ext.woff2', 'icone-192.png', 'icone-512.png',
+  'logo-urhc.webp', 'logo-focus.webp', 'fredy.webp', 'fondateur.webp', 'successeur.webp', 'comite.webp'];
+const GARDER = [VERSION, 'images', 'media', 'vus-media'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(VERSION).then(c => Promise.allSettled(COQUE.map(u => fetch(u, { cache: 'no-cache' }).then(r => r.ok ? c.put(u, r) : 0)))).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => !GARDER.includes(x)).map(x => caches.delete(x)))).then(() => self.clients.claim()));
+});
+
+const propre = r => { const u = new URL(r.url); u.search = ''; if (u.pathname.endsWith('/')) u.pathname += 'index.html'; return u.href; };
+async function reseauDabord(r) {
+  const c = await caches.open(VERSION), cle = propre(r), ancien = await c.match(cle);
+  const neuf = fetch(r).then(x => { if (x.ok && x.status === 200 && !x.redirected) c.put(cle, x.clone()); return x; });
+  if (!ancien) return neuf;
+  neuf.catch(() => {});
+  return Promise.race([neuf.then(x => x.ok ? x : ancien).catch(() => ancien), new Promise(ok => setTimeout(() => ok(ancien), 2000))]);
+}
+async function appareilDabord(r) {
+  const c = await caches.open(VERSION), cle = propre(r), a = await c.match(cle);
+  if (a) return a;
+  const x = await fetch(r);
+  if (x.status === 200) c.put(cle, x.clone());
+  return x;
+}
+let sansCors = false;
+async function vignette(r) {
+  const c = await caches.open('images'), a = await c.match(r.url);
+  if (a) return a;
+  if (!sansCors) try {
+    const x = await fetch(r.url, { mode: 'cors', credentials: 'omit' });
+    if (x.ok) {
+      c.put(r.url, x.clone()).then(async () => { const k = await c.keys(); if (k.length > 500) for (const y of k.slice(0, 120)) await c.delete(y); }).catch(() => {});
+      return x;
+    }
+  } catch { sansCors = navigator.onLine; }
+  return fetch(r);
+}
+
+self.addEventListener('fetch', e => {
+  const r = e.request, u = new URL(r.url);
+  if (r.method !== 'GET' || r.headers.has('range')) return;
+  if (u.origin === location.origin) {
+    if (/\.(mp3|mp4)$/.test(u.pathname) || /admin/.test(u.pathname)) return;
+    return e.respondWith(/\.(png|jpe?g|webp|woff2|svg)$/i.test(u.pathname) ? appareilDabord(r) : reseauDabord(r));
+  }
+  if (r.destination === 'image' && /(^|\.)(ytimg\.com|cloudinary\.com)$/.test(u.hostname)) e.respondWith(vignette(r));
+});

@@ -1,0 +1,137 @@
+/* Les contenus : catalogue, réglages de l'administration, recherche, favoris, historique.
+   Tout ce qui est lu en ligne est gardé sur l'appareil, pour s'afficher aussitôt et sans connexion. */
+import { doc, getDoc, getDocs, setDoc, collection, increment } from './firebase.js';
+import { db, lire, ecrire, norm, esc, icone, nombre, duree } from './base.js';
+import CATALOGUE from './catalogue.js';
+
+const MIN = 60e3;
+export let CFG = lire('c:cfg', {}).d || {};
+const attente = {};
+
+/* Réglages du site. Rend la copie de l'appareil, puis prévient si elle a changé. */
+export async function reglages(frais = false) {
+  const c = lire('c:cfg', null);
+  if (!frais && c && Date.now() - c.t < MIN) return CFG = c.d;
+  return attente.cfg ??= getDoc(doc(db, 'settings', 'site')).then(s => {
+    CFG = s.data() || {};
+    ecrire('c:cfg', { t: Date.now(), d: CFG });
+    return CFG;
+  }).catch(() => CFG = c?.d || {}).finally(() => delete attente.cfg);
+}
+
+/* Corrections de l'administration et compteurs : relus au plus toutes les 20 minutes. */
+async function complements(frais) {
+  const c = lire('c:comp', null);
+  if (!frais && c && Date.now() - c.t < 20 * MIN) return c;
+  return attente.comp ??= (async () => {
+    const l = { t: Date.now(), v: c?.v || {}, s: c?.s || {} };
+    const [v, s] = await Promise.allSettled([getDocs(collection(db, 'videos')), getDocs(collection(db, 'stats'))]);
+    if (v.status === 'fulfilled') { l.v = {}; v.value.forEach(d => l.v[d.id] = d.data()); }
+    if (s.status === 'fulfilled') { l.s = {}; s.value.forEach(d => l.s[d.id] = d.data()); }
+    if (v.status === 'rejected' && s.status === 'rejected') return c || l;
+    ecrire('c:comp', l);
+    return l;
+  })().finally(() => delete attente.comp);
+}
+
+const VIDE = { cat: 'Autres', g: '', p: '', o: '', c: 'URHC', n: 0, l: 0, u: 1, d: '', s: 0, k: '' };
+let complet = null;
+/* Le grand catalogue (toutes les chaînes) ne se charge que si on le demande. */
+function grand() {
+  return complet ??= new Promise((ok, non) => {
+    const s = document.createElement('script');
+    s.src = 'videos.js';
+    s.onload = () => ok(VIDEOS); // eslint-disable-line no-undef
+    s.onerror = () => { complet = null; non(Error('catalogue')); };
+    document.head.append(s);
+  });
+}
+
+/* Titres venus de YouTube : on retire les mots-clés et les symboles décoratifs. */
+export const propre = t => (String(t).replace(/#[^\s#]+/g, ' ').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s|,.:-]+|[\s|,:-]+$/g, '') || String(t).replace(/#/g, '').trim());
+function assembler(base, c, cachees) {
+  const m = new Map(base.map(v => [v.id, { ...VIDE, ...v }]));
+  for (const [id, x] of Object.entries(c.v)) m.set(id, { ...VIDE, ...m.get(id), ...x, id });
+  for (const v of Object.values(lire('saved', {}))) if (!m.has(v.id)) m.set(v.id, { ...VIDE, ...v });
+  for (const [id, x] of Object.entries(c.s)) { const v = m.get(id); if (v) { v.n += x.views || 0; v.l += x.likes || 0; } }
+  const hc = CFG.hiddenCh || [];
+  return [...m.values()].filter(v => v.t && (cachees || (!v.hidden && !hc.includes(v.c))))
+    .map(v => cachees ? v : { ...v, t: propre(v.t) })
+    .sort((a, b) => jour(b).localeCompare(jour(a)) || a.id.localeCompare(b.id));
+}
+
+export let TOUT = [];
+export async function videos({ toutes = false, frais = false, cachees = false } = {}) {
+  await reglages(frais);
+  const base = toutes ? await grand().catch(() => CATALOGUE) : CATALOGUE;
+  const L = assembler(base, await complements(frais), cachees);
+  if (!cachees) TOUT = L;
+  return L;
+}
+/* Première image : ce que l'appareil connaît déjà, sans attendre le réseau. */
+export function videosDeSuite() { return TOUT.length ? TOUT : TOUT = assembler(CATALOGUE, lire('c:comp', { v: {}, s: {} }), false); }
+/* Vidéos choisies par l'administration : celles qui ne sont pas dans la liste légère sont ajoutées. */
+export async function avecChoisies(ids = []) {
+  const L = await videos();
+  if (ids.every(i => L.some(v => v.id === i))) return L;
+  const X = (await videos({ toutes: true })).filter(v => ids.includes(v.id) && !L.some(y => y.id === v.id));
+  return TOUT = [...L, ...X];
+}
+export async function trouver(id) {
+  return TOUT.find(v => v.id === id) || (await videos()).find(v => v.id === id) || (await videos({ toutes: true })).find(v => v.id === id);
+}
+
+export const jour = v => (v.d || '').split('/').reverse().join('');
+export const correspond = (v, q) => { const h = norm([v.t, v.c, v.k, v.cat, v.g, v.p, v.o].join(' ')); return norm(q).split(/\s+/).every(w => h.includes(w)); };
+
+/* Fichiers hébergés par l'Église : eux seuls se téléchargent et s'écoutent écran éteint. */
+const SON = /\.(mp3|m4a|aac|ogg|opus|wav)(\?|$)/i;
+export const aFichier = v => !!(v.url || v.audio);
+export const aVideo = v => !!v.url && !SON.test(v.url);
+export const adresse = (v, type, q) => type === 'audio' ? v.audio || v.url : q === 'leger' ? v.leger || v.url : v.url;
+export const vignette = v => v.image || (v.url && /res\.cloudinary\.com/.test(v.url) && aVideo(v) ? v.url.replace(/\.\w+$/, '.jpg') : /^[\w-]{11}$/.test(v.id) ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : '');
+/* Chaîne et date, comme sur une carte vidéo habituelle. */
+export const pastille = v => { const n = propre(v.c), e = /urhc/i.test(n); return `<span class="rond-c${e ? ' e' : ''}" aria-hidden="true">${esc((n.replace(/^urhc\s+(?=\S)/i, '').match(/[\p{L}\p{N}]/u) || ['U'])[0].toUpperCase())}</span>`; };
+export function ilya(d) {
+  const [j, m, a] = (d || '').split('/').map(Number);
+  if (!a) return '';
+  const n = Math.max(0, Math.floor((Date.now() - new Date(a, m - 1, j)) / 864e5)), x = (k, u) => `il y a ${k} ${u}${k > 1 && u !== 'mois' ? 's' : ''}`;
+  return n < 1 ? 'aujourd’hui' : n < 7 ? x(n, 'jour') : n < 31 ? x(Math.floor(n / 7), 'semaine') : n < 365 ? x(Math.floor(n / 30.5), 'mois') : x(Math.floor(n / 365), 'an');
+}
+export const lien = v => 'medias.html?v=' + encodeURIComponent(v.id);
+export const sous = v => [v.g || (v.cat !== 'Autres' ? v.cat : ''), v.p || v.o || propre(v.c)].filter(Boolean).join(', ');
+
+/* À quelle vidéo correspond ce fichier ? Par l'identifiant entre crochets, sinon par le titre. */
+const lettres = t => norm(t).replace(/[^a-z0-9]+/g, '');
+export function retrouver(nom, L) {
+  const n = nom.replace(/\.\w{2,4}$/, ''), id = (n.match(/\[([\w-]{11,})\]\s*$/) || [])[1];
+  if (id) return L.find(v => v.id === id);
+  const parId = L.find(v => v.id.length === 11 && /[\d_-]|[a-z][A-Z]/.test(v.id) && n.includes(v.id));
+  if (parId) return parId;
+  const t = lettres(n); if (t.length < 8) return;
+  const M = L.filter(v => { const x = lettres(v.t); return x === t || (x.length > 11 && (t.includes(x) || (t.length > 17 && x.startsWith(t)))); });
+  return M.find(v => lettres(v.t) === t) || (M.length === 1 ? M[0] : undefined);
+}
+
+/* Favoris, historique et position de lecture : sur l'appareil seulement. */
+export const estFavori = id => lire('fav', []).includes(id);
+export function favori(id) { const f = lire('fav', []); ecrire('fav', f.includes(id) ? f.filter(x => x !== id) : [id, ...f]); dispatchEvent(new Event('favoris')); return estFavori(id); }
+export const historique = () => lire('hist', []);
+export function noter(v, t, d) {
+  const h = historique().filter(x => x.id !== v.id);
+  h.unshift({ id: v.id, t: Math.floor(t || 0), d: Math.floor(d || v.s || 0), q: Date.now() });
+  ecrire('hist', h.slice(0, 200));
+}
+export const position = id => { const h = historique().find(x => x.id === id); return h && h.d && h.t > 15 && h.t < h.d * .95 ? h.t : 0; };
+
+export const compter = (id, champ) => setDoc(doc(db, 'stats', id), { [champ]: increment(1) }, { merge: true });
+
+/* Une carte. Modèles : carte, grande, rang (liste), numero (classement). */
+export function carte(v, modele = '', n = 0) {
+  const h = historique().find(x => x.id === v.id), s = lire('saved', {})[v.id], a = h && h.d ? Math.min(100, h.t / h.d * 100) : 0;
+  const im = vignette(v);
+  return `<article class="v ${modele}" data-id="${esc(v.id)}">
+<a href="${esc(lien(v))}" class="vue"><span class="cadre${im ? '' : ' sans'}">${im ? `<img loading="lazy" decoding="async" width="320" height="180" src="${esc(im)}" alt="">` : ''}${v.s ? `<span class="temps">${duree(v.s)}</span>` : ''}${s ? `<span class="garde" title="Sur cet appareil">${icone('ok')}</span>` : aFichier(v) ? `<span class="garde dispo" title="Téléchargeable">${icone('hors')}</span>` : ''}${a > 2 ? `<i class="avance" style="--a:${a.toFixed(0)}%"></i>` : ''}</span>
+${n ? `<b class="num">${n}</b>` : ''}<span class="lib"><b>${esc(v.t)}</b><small>${esc([v.cat !== 'Autres' && v.cat, v.g].filter(Boolean).join(', ') || propre(v.c))}</small><small class="cpt">${icone('oeil')} ${nombre(v.n)} <i>${icone('coeur')} ${nombre(v.l)}</i>${v.d ? ' <i>' + ilya(v.d) + '</i>' : ''}</small></span></a>
+<button class="rond plus" aria-label="Options : ${esc(v.t)}">${icone('points')}</button></article>`;
+}
