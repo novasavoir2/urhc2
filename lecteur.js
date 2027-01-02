@@ -2,7 +2,7 @@
    Il reste ouvert en petit pendant qu'on parcourt le site. */
 import { addDoc, collection } from './firebase.js';
 import { db, $, $$, esc, icone, dire, feuille, lire, ecrire, nombre, duree, courriel, melanger, SITE, poids } from './base.js';
-import { TOUT, aFichier, aVideo, vignette, lien, sous, pastille, ilya, propre, estFavori, favori, noter, position, compter, trouver, videosDeSuite } from './donnees.js';
+import { TOUT, aFichier, aVideo, vignette, lien, sous, pastille, ilya, propre, estFavori, favori, noter, position, compter, trouver, videosDeSuite, enVue } from './donnees.js';
 import { source, garde, garderVue, proposer, exporter, retirer, enCours, annuler, bus, telecharges, dejaVues, mettreEnAttente, preparer } from './horsligne.js';
 
 
@@ -201,7 +201,7 @@ function termine() {
 const retenir = () => { const t = temps(); if (t > 5) noter(v, t, longueur()); };
 /* Vue sur YouTube jusqu'à la moitié : on demande son fichier, il sera gardé dès qu'il existe. */
 function conserver() {
-  if (mode === 'yt' && v.u && gardee !== v.id && lire('garder', true) && !garde(v.id).video) { gardee = v.id; mettreEnAttente(v, 'vus').catch(() => {}); return; }
+  if (mode === 'yt' && enVue(v) && gardee !== v.id && lire('garder', true) && !garde(v.id).video) { gardee = v.id; mettreEnAttente(v, 'vus').catch(() => {}); return; }
   if (mode !== 'yt' && !local && gardee !== v.id) { gardee = v.id; garderVue(v, mode, src); }
 }
 
@@ -286,7 +286,7 @@ ${f && aVideo(v) ? `<div class="bascule" role="group" aria-label="Mode de lectur
 
 /* Les contenus voisins : même groupe, même paroisse, même type, puis un peu de surprise. */
 export function proches(x) {
-  const P = (TOUT.length ? TOUT : videosDeSuite()).filter(y => y.id !== x.id && y.u && y.s !== 0);
+  const P = (TOUT.length ? TOUT : videosDeSuite()).filter(y => y.id !== x.id && enVue(y) && y.s !== 0);
   return P.map(y => [y, (x.g && y.g === x.g ? 3 : 0) + (x.p && y.p === x.p ? 2 : 0) + (x.cat !== 'Autres' && y.cat === x.cat ? 2 : 0) + (y.c === x.c ? 1 : 0) + Math.random() * 2.5])
     .sort((a, b) => b[1] - a[1]).slice(0, 25).map(a => a[0]);
 }
@@ -338,4 +338,4 @@ export async function menu(id, liste) {
   const d = feuille(`<h2 class="court">${esc(x.t)}</h2><div class="choix menu">${l('regarder', 'lire', 'Regarder')}${l('audio', 'casque', 'Version audio', f ? 'Continue écran éteint' : 'À préparer')}${g ? l('retirer', 'corbeille', 'Retirer le téléchargement', poids(t)) : l('dl', 'hors', 'Télécharger', f ? 'Reste dans URHCFocus' : 'Vidéo ou audio')}${l('exp', 'exporter', 'Exporter', 'Vers ce téléphone ou cet ordinateur')}${l('fav', 'favori', estFavori(x.id) ? 'Retirer des favoris' : 'Ajouter aux favoris')}${l('part', 'partage', 'Partager')}${l('sig', 'signaler', 'Signaler')}</div>`);
   $('.choix', d).onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a) { d.close(); agir(a, x, liste); } };
 }
-export const auHasard = () => { const P = videosDeSuite().filter(x => x.u && x.s > 60); const dispo = navigator.onLine ? P : P.filter(x => Object.keys(garde(x.id)).length); const M = melanger(dispo); M.length ? ouvrir(M[0], { suite: M.slice(1, 25) }) : dire('Rien n’est encore gardé sur cet appareil.'); };
+export const auHasard = () => { const P = videosDeSuite().filter(x => enVue(x) && x.s > 60); const dispo = navigator.onLine ? P : P.filter(x => Object.keys(garde(x.id)).length); const M = melanger(dispo); M.length ? ouvrir(M[0], { suite: M.slice(1, 25) }) : dire('Rien n’est encore gardé sur cet appareil.'); };

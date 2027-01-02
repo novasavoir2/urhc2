@@ -1,84 +1,92 @@
 @echo off
 setlocal
-title URHCFocus - installation de la preparation des videos
+title URHCFocus - installation
+set "URHC_ENTREE="
 set "R=%LOCALAPPDATA%\URHCFocus"
 set "D=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\URHCFocus-videos.cmd"
-set "ICI=%~dp0"
 if not exist "%R%\outils" mkdir "%R%\outils"
 cd /d "%R%"
 set "PATH=%R%\outils;%PATH%"
 echo.
 echo   URHCFocus : preparation des videos
+echo   Laissez cette fenetre ouverte jusqu'au message TOUT MARCHE.
 echo.
-if not exist "%D%" goto installer
-echo   L'outil est deja installe sur ce PC.
-echo   1 = mettre a jour et relancer
-echo   2 = retirer du demarrage de ce PC
-echo.
-choice /c 12 /n /m "  Votre choix : "
-if errorlevel 2 goto retirer
+call :prendre https://urhcfocus.vercel.app/outil-videos.mjs nouveau.mjs
+if exist nouveau.mjs move /y nouveau.mjs outil-videos.mjs >nul
+if not exist outil-videos.mjs goto rate
 
-:installer
-if exist "%ICI%outil-videos.mjs" copy /y "%ICI%outil-videos.mjs" "%R%\outil-videos.mjs" >nul
-if not exist "%ICI%outil-videos.mjs" curl -L --fail --retry 5 -s -o "%R%\outil-videos.mjs" https://urhcfocus.vercel.app/outil-videos.mjs
-if not exist "%R%\outil-videos.mjs" goto rate
-
+echo   Etape 1 sur 4 (24 Mo)
 if exist outils\yt-dlp.exe goto deno
-echo   Installation 1 sur 3...
-curl -L --fail --retry 5 -o outils\yt-dlp.tmp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
-if errorlevel 1 goto rate
+call :prendre https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe outils\yt-dlp.tmp
+if not exist outils\yt-dlp.tmp goto rate
 move /y outils\yt-dlp.tmp outils\yt-dlp.exe >nul
 
 :deno
+echo   Etape 2 sur 4 (45 Mo)
 if exist outils\deno.exe goto ffmpeg
-echo   Installation 2 sur 3...
-curl -L --fail --retry 5 -o outils\deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip
-if errorlevel 1 goto rate
-tar -xf outils\deno.zip -C outils
-if errorlevel 1 goto rate
-del outils\deno.zip
+call :prendre https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip deno.zip
+if not exist deno.zip goto rate
+call :ouvrir deno.zip
+if not exist outils\deno.exe goto rate
 
 :ffmpeg
-if exist outils\ffprobe.exe goto connexion
-echo   Installation 3 sur 3, la plus longue...
-curl -L --fail --retry 5 -o outils\ffmpeg.zip https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip
-if errorlevel 1 goto rate
-tar -xf outils\ffmpeg.zip -C outils --strip-components=2 "*/bin/*"
-if errorlevel 1 goto rate
-del outils\ffmpeg.zip
+echo   Etape 3 sur 4 (95 Mo)
+if exist outils\ffprobe.exe goto essai
+call :prendre https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip ffmpeg.zip
+if not exist ffmpeg.zip goto rate
+call :ouvrir ffmpeg.zip
+if not exist outils\ffprobe.exe goto rate
 
-:connexion
-deno.exe run -A --no-lock --no-config outil-videos.mjs connexion
+:essai
+echo   Etape 4 sur 4
+deno.exe run -A --no-lock --no-config outil-videos.mjs installer
 if errorlevel 1 goto rate
+set "URHC_ENTREE="
 
 > travail.cmd echo @echo off
 >>travail.cmd echo title URHCFocus - videos en preparation, laissez cette fenetre reduite
 >>travail.cmd echo cd /d "%%LOCALAPPDATA%%\URHCFocus"
 >>travail.cmd echo set "PATH=%%LOCALAPPDATA%%\URHCFocus\outils;%%PATH%%"
+>>travail.cmd echo :debut
 >>travail.cmd echo yt-dlp.exe -U ^>nul 2^>nul
 >>travail.cmd echo curl -L --fail -s -o nouveau.mjs https://urhcfocus.vercel.app/outil-videos.mjs ^&^& move /y nouveau.mjs outil-videos.mjs ^>nul
 >>travail.cmd echo deno.exe run -A --no-lock --no-config outil-videos.mjs
->>travail.cmd echo pause
+>>travail.cmd echo if errorlevel 3 exit
+>>travail.cmd echo if errorlevel 2 pause
+>>travail.cmd echo ping -n 61 127.0.0.1 ^>nul
+>>travail.cmd echo goto debut
 > "%D%" echo @start "URHCFocus" /min "%%LOCALAPPDATA%%\URHCFocus\travail.cmd"
 start "URHCFocus" /min "%R%\travail.cmd"
 echo.
-echo   C'est fait. L'outil travaille dans la fenetre reduite, en bas de l'ecran.
-echo   Il se relance tout seul chaque fois que vous allumez ce PC.
+echo   Le programme continue seul dans la petite fenetre reduite, en bas de l'ecran.
+echo   Il reprend tout seul chaque fois que vous allumez ce PC.
 echo   Vous pouvez fermer cette fenetre-ci.
 echo.
-pause
-exit /b
+del "%~f0" & pause & exit
 
-:retirer
-del "%D%"
-echo.
-echo   Retire du demarrage. Fermez aussi la fenetre reduite "URHCFocus" si elle est ouverte.
-echo.
-pause
-exit /b
+:prendre
+if exist "%~2" del "%~2"
+curl -L --fail --retry 5 --connect-timeout 30 -# -o "%~2" "%~1"
+if not errorlevel 1 if exist "%~2" exit /b 0
+if exist "%~2" del "%~2"
+echo   Deuxieme essai, patientez...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; try { Invoke-WebRequest -UseBasicParsing -Uri '%~1' -OutFile '%~2' } catch { Remove-Item '%~2' -ErrorAction SilentlyContinue }"
+exit /b 0
+
+:ouvrir
+if exist sac rmdir /s /q sac
+mkdir sac
+tar -xf "%~1" -C sac
+if errorlevel 1 powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Force '%~1' sac"
+for /r sac %%F in (*.exe *.dll) do move /y "%%F" outils\ >nul
+rmdir /s /q sac
+del "%~1"
+exit /b 0
 
 :rate
 echo.
-echo   L'installation n'a pas abouti. Verifiez la connexion, puis recommencez.
+echo   L'installation s'est arretee avant la fin.
+echo   Verifiez la connexion internet, puis ouvrez de nouveau ce fichier : il reprend ou il s'est arrete.
+echo   Si cela recommence, prenez cette fenetre en photo.
 echo.
 pause

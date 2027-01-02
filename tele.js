@@ -1,7 +1,7 @@
-/* URHCFocus TV : le même programme, au même moment, sur tous les appareils. */
+/* URHCFocus TV : le programme choisi, la chaîne de télévision de l'Église, ou un direct. */
 import { doc, setDoc, getCount, collection, query, where, serverTimestamp, Timestamp } from './firebase.js';
 import { app, db, $, esc, icone, lire, ecrire, dire, muette } from './base.js';
-import { CFG, reglages, videos, favori, estFavori } from './donnees.js';
+import { CFG, reglages, videos, favori, estFavori, enVue, enDirect } from './donnees.js';
 import { chargerYT } from './lecteur.js';
 
 export const ECRAN = `<div class="tele" id="tele"><div class="vid"><div id="tv"></div><div class="attente"><img src="logo-focus.webp" alt=""><p>La télévision s’allume…</p></div><img class="bug" src="logo-focus.webp" alt=""><div class="inter-ecran" hidden><img src="logo-focus.webp" alt=""><b>URHCFocus</b><p></p></div></div>
@@ -33,15 +33,52 @@ const surYT = v => /^[\w-]{11}$/.test(v.id);
 /* Programme automatique, si l'administration n'a rien choisi. */
 export function autoTV(L, n) {
   n = +n || 20;
-  const u = L.filter(v => v.u && surYT(v) && v.s > 30), f = u.filter(v => /avotrou|avrotou|akpakpa|aquapa/i.test(v.t)).slice(0, Math.min(8, n));
+  const u = L.filter(v => enVue(v) && surYT(v) && v.s > 30), f = u.filter(v => /avotrou|avrotou|akpakpa|aquapa/i.test(v.t)).slice(0, Math.min(8, n));
   return [...f, ...u.filter(v => !f.includes(v) && ['Adoration', 'Prédication', 'Convention'].includes(v.cat)).slice(0, n - f.length)];
 }
-const CLE = c => JSON.stringify([c?.tvIds, c?.tvN, c?.direct, c?.hiddenCh, c?.ilS, c?.ilT, c?.ilA, c?.tvPause, c?.liveUrl, c?.liveTitle]);
+const CLE = c => JSON.stringify([c?.tvIds, c?.tvN, c?.direct, c?.hiddenCh, c?.ilS, c?.ilT, c?.ilA, c?.tvPause, c?.liveUrl, c?.liveTitle, c?.liveAt, c?.tvMode, c?.chaineUrl, c?.chaineNom, c?.tirage]);
 
-function direct(u) {
-  const y = u.match(/(?:v=|youtu\.be\/|live\/|shorts\/)([\w-]{11})/);
-  const s = y ? `https://www.youtube.com/embed/${y[1]}?autoplay=1&mute=1&playsinline=1` : /facebook\.com|fb\.watch/.test(u) ? 'https://www.facebook.com/plugins/video.php?autoplay=true&href=' + encodeURIComponent(u) : '';
-  return s ? `<iframe id="tv" allow="autoplay;fullscreen;encrypted-media;picture-in-picture" allowfullscreen title="Direct" src="${esc(s)}"></iframe>` : `<div id="tv" class="lien-direct"><a class="btn plein" target="_blank" rel="noopener" href="${esc(u)}">${icone('direct')} Regarder le direct</a></div>`;
+/* Branche un signal : YouTube, Facebook, flux de télévision (.m3u8), fichier vidéo, ou lecteur d'une autre télévision.
+   Rend les commandes du lecteur quand il en a, et dit ce qui a été reconnu. */
+export function reconnaitre(t) {
+  const u = (String(t).match(/<iframe[^>]+src=["']([^"']+)/i) || [0, String(t)])[1].trim().replace(/^\/\//, 'https://');
+  if (!/^https:\/\//i.test(u)) return { type: '', url: u, mot: /^http:/i.test(u) ? 'Il faut une adresse qui commence par https.' : 'Collez un lien complet.' };
+  const y = u.match(/(?:[?&]v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/(?!live_stream))([\w-]{11})(?![\w-])/), c = u.match(/(?:\/channel\/|[?&]channel=)(UC[\w-]{22})/);
+  if (/youtu/.test(u)) return y ? { type: 'yt', url: u, src: 'https://www.youtube.com/embed/' + y[1] + '?', mot: 'Vidéo ou direct YouTube' } : c ? { type: 'yt', url: u, src: `https://www.youtube.com/embed/live_stream?channel=${c[1]}&`, mot: 'Direct de la chaîne YouTube' } : { type: '', url: u, mot: 'Ouvrez le direct sur YouTube, touchez Partager, puis collez ce lien-là.' };
+  if (/facebook\.com|fb\.watch/.test(u)) return { type: 'page', url: u, src: /plugins\/video/.test(u) ? u : 'https://www.facebook.com/plugins/video.php?autoplay=true&href=' + encodeURIComponent(u), mot: 'Direct Facebook' };
+  if (/\.m3u8(\?|$)/i.test(u)) return { type: 'flux', url: u, mot: 'Signal de télévision' };
+  if (/\.(mp4|webm|mp3|aac)(\?|$)/i.test(u)) return { type: 'video', url: u, mot: 'Fichier en ligne' };
+  const d = u.match(/dailymotion\.com\/(?:embed\/)?video\/(\w+)/), w = u.match(/vimeo\.com\/(?:event\/)?(\d+)/);
+  if (d) return { type: 'page', url: u, src: `https://www.dailymotion.com/embed/video/${d[1]}?autoplay=1&mute=1`, mot: 'Dailymotion' };
+  if (w && !/player\./.test(u)) return { type: 'page', url: u, src: /event/.test(u) ? `https://vimeo.com/event/${w[1]}/embed` : `https://player.vimeo.com/video/${w[1]}?autoplay=1&muted=1`, mot: 'Vimeo' };
+  if (/tiktok\.com/.test(u)) return { type: 'lien', url: u, mot: 'TikTok : un bouton ouvrira le direct' };
+  return { type: 'page', url: u, src: u, mot: 'Lecteur d’un autre site' };
+}
+export async function brancher(boite, lien, dit = () => {}) {
+  const r = reconnaitre(lien), cadre = (src, plus = '') => `<iframe id="tv" allow="autoplay;fullscreen;encrypted-media;picture-in-picture" allowfullscreen title="Direct" src="${esc(src)}${plus}"></iframe>`;
+  if (!r.type || r.type === 'lien') { boite.outerHTML = `<div id="tv" class="lien-direct"><a class="btn plein" target="_blank" rel="noopener" href="${esc(r.url)}">${icone('direct')} Regarder le direct</a></div>`; return { fin() {} }; }
+  const parent = boite.parentNode;
+  if (r.type === 'page') { boite.outerHTML = cadre(r.src); return { fin() {} }; }
+  if (r.type === 'yt') {
+    boite.outerHTML = cadre(r.src, 'autoplay=1&amp;mute=1&amp;playsinline=1&amp;rel=0&amp;enablejsapi=1&amp;origin=' + encodeURIComponent(location.origin));
+    const f = $('#tv', parent);
+    try { await chargerYT(); } catch { return { fin() {} }; }
+    return new Promise(ok => { let p; const t = setTimeout(() => ok({ fin() {} }), 9000); p = new YT.Player(f, { events: { onReady: () => { clearTimeout(t); ok({ P: p, fin: () => { try { p.destroy(); } catch { /* déjà fermé */ } } }); } } }); });
+  }
+  const v = Object.assign(document.createElement('video'), { id: 'tv', muted: true, autoplay: true, playsInline: true }); let h, mort = false;
+  boite.replaceWith(v);
+  /* iPhone et Safari lisent ce signal eux-mêmes, les autres passent par hls.js. */
+  const seul = v.canPlayType('application/vnd.apple.mpegurl') && (!window.MediaSource || /^((?!chrome|android).)*safari/i.test(navigator.userAgent));
+  if (r.type === 'flux' && !seul) {
+    const H = (await import('./hls.js')).default;
+    if (!H.isSupported()) { dit('Cet appareil ne lit pas ce signal. Mettez le navigateur à jour.'); return { fin() {} }; }
+    h = new H({ liveSyncDurationCount: 4, manifestLoadingMaxRetry: 6 });
+    h.on(H.Events.ERROR, (_, e) => { if (!e.fatal || mort) return; dit('Le signal est coupé. Il revient dès qu’il est rétabli.'); if (e.type === H.ErrorTypes.MEDIA_ERROR) h.recoverMediaError(); else setTimeout(() => !mort && h.loadSource(r.url), 8000); });
+    h.loadSource(r.url); h.attachMedia(v);
+  } else { v.src = r.url; v.onerror = () => { if (mort) return; dit('Le signal est coupé. Il revient dès qu’il est rétabli.'); setTimeout(() => { if (!mort) { v.src = r.url; v.play().catch(() => {}); } }, 8000); }; }
+  v.onplaying = () => dit('');
+  v.play().catch(() => {});
+  return { P: { isMuted: () => v.muted, mute: () => { v.muted = true; }, unMute: () => { v.muted = false; }, setVolume: () => { v.volume = 1; }, playVideo: () => v.play().catch(() => {}), pauseVideo: () => v.pause() }, fin: () => { mort = true; h?.destroy(); v.pause(); v.removeAttribute('src'); v.load(); } };
 }
 
 /* Installe la télévision dans une page. Rend une fonction pour l'éteindre. */
@@ -80,9 +117,19 @@ export function allumer(racine) {
       fin.push(() => ecoute?.());
     }).catch(() => {});
 
-    if (CFG.tvPause || /^https:/.test(CFG.liveUrl || '')) { const O = racine.querySelector('#programme'); if (O) O.innerHTML = `<li class="ici"><b>${CFG.tvPause ? 'Pause' : 'En direct'}</b><span>${esc(CFG.tvPause ? 'La diffusion reprend bientôt.' : CFG.liveTitle || 'URHCFocus')}</span></li>`; }
+    /* L'ordre : la pause, puis le direct, puis la chaîne de télévision, puis le programme de vidéos. */
+    const live = enDirect(), signal = live ? CFG.liveUrl : CFG.tvMode === 'chaine' && CFG.chaineUrl || '', nom = live ? CFG.liveTitle || 'URHCFocus' : CFG.chaineNom || 'Notre télévision';
+    taches.push(setInterval(() => { if (enDirect() !== live) { fermerTout(); racine.isConnected && dispatchEvent(new Event('tv-change')); } }, 5000));
+    if (CFG.tvPause || signal) { const O = racine.querySelector('#programme'); if (O) O.innerHTML = `<li class="ici"><b>${CFG.tvPause ? 'Pause' : live ? 'En direct' : 'Maintenant'}</b><span>${esc(CFG.tvPause ? 'La diffusion reprend bientôt.' : nom)}</span></li>`; }
     if (CFG.tvPause) { q('.inter-ecran').hidden = false; q('.inter-ecran p').textContent = 'La diffusion est en pause. Merci de revenir dans un instant.'; tk('URHCFocus TV est en pause.'); return; }
-    if (/^https:/.test(CFG.liveUrl || '')) { q('#tv').outerHTML = direct(CFG.liveUrl); T.classList.add('joue', 'en-direct'); tk('EN DIRECT : ' + (CFG.liveTitle || 'URHCFocus') + '. Merci de regarder.'); return; }
+    if (signal) {
+      T.classList.add('joue', 'en-direct'); const mot = (live ? 'EN DIRECT : ' : '') + nom; tk(mot);
+      const b = await brancher(q('#tv'), signal, t => tk(t || mot));
+      if (mort) return b.fin();
+      fin.push(b.fin);
+      if (b.P) { P = b.P; majSon(); if (!muette() && navigator.userActivation?.hasBeenActive && !document.querySelector('#intro')) sonner(); } else T.classList.add('sans-ctl');
+      return;
+    }
 
     let M = L;
     const ids = CFG.tvIds || [];
@@ -146,7 +193,7 @@ export function allumer(racine) {
     }
     if (!P) return;
     if (a === 'son') { const m = P.isMuted(); ecrire('off', m ? 0 : 1); m ? sonner() : muet(); }
-    if (a === 'pp') { tenu = !tenu; $('use', q('[data-t=pp]')).setAttribute('href', 'icones.svg#' + (tenu ? 'lire' : 'pause')); tenu ? P.pauseVideo() : (regler(), P.playVideo()); }
+    if (a === 'pp') { tenu = !tenu; $('use', q('[data-t=pp]')).setAttribute('href', 'icones.svg#' + (tenu ? 'lire' : 'pause')); tenu ? P.pauseVideo() : P.playVideo(); }
     if (a === 'fav' && cur) { const o = favori(cur); q('[data-t=fav]').classList.toggle('actif', o); dire(o ? 'Ajouté à vos favoris.' : 'Retiré de vos favoris.'); }
   };
   function fermerTout() { mort = true; annonce?.pause(); fin.splice(0).forEach(f => f()); }

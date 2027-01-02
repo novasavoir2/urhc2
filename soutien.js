@@ -19,7 +19,8 @@ export function compte() {
       entrer: (e, p) => m.signInWithEmailAndPassword(A, e, p),
       inscrire: (e, p) => m.createUserWithEmailAndPassword(A, e, p),
       oublier: e => m.sendPasswordResetEmail(A, e),
-      sortir: () => m.signOut(A)
+      sortir: () => m.signOut(A),
+      passe: () => A.currentUser?.refreshToken || ''
     };
     m.onAuthStateChanged(A, u => {
       MOI = u ? { uid: u.uid, email: u.email, admin: ADMINS.includes(u.uid) } : null;
@@ -94,9 +95,9 @@ export function inviter(suite) {
 }
 
 /* ---------- Fichier pas encore prêt : on le demande, il arrivera tout seul ---------- */
-export async function demander(v, vue) {
+export async function demander(v) {
   if (lire('dem', []).includes(v.id)) return;
-  await addDoc(collection(db, 'messages'), { nom: 'Demande', message: 'Vidéo demandée : ' + v.t, video: v.id, approved: false, date: Date.now(), ...(vue && { vue: 1 }) });
+  await addDoc(collection(db, 'messages'), { nom: 'Demande', message: 'Vidéo demandée : ' + v.t, video: v.id, approved: false, date: Date.now() });
   ecrire('dem', [...lire('dem', []), v.id].slice(-400));
 }
 /* Annonce d'un soutien : elle part avec les messages, l'administrateur valide le numéro. */

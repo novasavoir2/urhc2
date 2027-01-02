@@ -1,7 +1,7 @@
 /* URHCFocus : navigation sans rechargement, pages, accueil qui change, musique d'ambiance. */
 import { addDoc, collection, getDocs, query, where } from './firebase.js';
 import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, quand, whatsapp, courriel, confirmer, norm, muette } from './base.js';
-import { CFG, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
+import { CFG, enVue, enDirect, bientot, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
 import { ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause } from './lecteur.js';
 import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde, attendues, oublierAttente, guetter } from './horsligne.js';
 import { MOI, compte, suivre, rang, NOMS, rattacher, noterEnvoi, carteCle, actualiser } from './soutien.js';
@@ -121,10 +121,10 @@ const rangee = (t, L, modele, suite = '') => {
 };
 /* « Vidéos à l'affiche » : le choix de l'administration, sinon un tirage au hasard. */
 let affiche = [];
-function tirer(V, ids, n) { return ids?.length ? ids.map(i => V.find(v => v.id === i)).filter(Boolean) : melanger(V.filter(v => v.u && v.s > 0), hasard(sessionStorage.graine ||= String(Date.now()))).slice(0, +n || 10); }
+function tirer(V, ids, n) { return ids?.length ? ids.map(i => V.find(v => v.id === i)).filter(Boolean) : melanger(V.filter(v => enVue(v) && v.s > 0), hasard(sessionStorage.graine ||= String(Date.now()))).slice(0, +n || 10); }
 function composer(V) {
   const graine = sessionStorage.graine ||= String(Date.now()), r = hasard(graine), vus = new Set(lire('montres', []));
-  const P = V.filter(v => v.u && v.s > 0), neuf = L => { const m = melanger(L, r); return [...m.filter(v => !vus.has(v.id)), ...m.filter(v => vus.has(v.id))]; };
+  const P = V.filter(v => enVue(v) && v.s > 0), neuf = L => { const m = melanger(L, r); return [...m.filter(v => !vus.has(v.id)), ...m.filter(v => vus.has(v.id))]; };
   const par = f => neuf(P.filter(f)), A = new Date(), mois = String(A.getMonth() + 1).padStart(2, '0');
   const paroisses = melanger(Object.entries(P.reduce((a, v) => (v.p && (a[v.p] = (a[v.p] || 0) + 1), a), {})).filter(x => x[1] > 3).map(x => x[0]), r);
   const annees = melanger([...new Set(P.map(v => v.d.slice(-4)))].filter(a => +a && +a < A.getFullYear() - 1), r);
@@ -171,6 +171,9 @@ function semaine(m) {
   A.hidden = false; A.innerHTML = `Prochain rendez-vous : <b>${esc(P.t)}</b>, ${nb === 0 ? 'aujourd’hui' : nb === 1 ? 'demain' : esc(P.jour.toLowerCase())} à ${esc(P.heure)}.`;
 }
 
+/* Le direct en cours, ou le prochain rendez-vous. */
+const annonceDirect = () => enDirect() ? `<a class="btn" href="tv.html">${icone('direct')} En direct : ${esc(CFG.liveTitle || 'URHCFocus')}</a>`
+  : bientot() ? `<p class="rdv">${icone('horloge')}<span><b>${esc(CFG.liveTitle || 'Direct')}</b><small>En direct le ${new Date(+CFG.liveAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</small></span></p>` : '';
 const PAGE = {
   index(m) {
     let eteindre = allumer(m), fini = false;
@@ -189,6 +192,7 @@ const PAGE = {
       apparaitre();
     };
     videosDeSuite(); tracer();
+    reglages().then(() => { const o = $('#direct-a', m); if (o) o.innerHTML = bientot() ? annonceDirect() : ''; });
     videos().then(() => avecChoisies(CFG.homeIds)).then(tracer);
     getDocs(collection(db, 'actus')).then(s => {
       const L = s.docs.map(d => d.data()).sort((a, b) => b.date - a.date).slice(0, 3);
@@ -199,21 +203,23 @@ const PAGE = {
 
   tv(m) {
     let eteindre = allumer(m);
-    const rallumer = () => { $('#tele', m).outerHTML = ECRAN; eteindre = allumer(m); };
+    const dire_ = () => { $('#direct-a', m).innerHTML = bientot() ? annonceDirect() : ''; };
+    reglages().then(dire_);
+    const rallumer = () => { $('#tele', m).outerHTML = ECRAN; eteindre = allumer(m); reglages(true).then(dire_); };
     addEventListener('tv-change', rallumer);
     return () => { removeEventListener('tv-change', rallumer); eteindre(); };
   },
 
   medias(m) {
     const q = new URLSearchParams(location.search), F = { cat: 'Tous les types', g: 'Tous les groupes', p: 'Toutes les paroisses', o: 'Tous les prédicateurs' };
-    const PAS = 24, e = { q: q.get('q') || '', f: q.get('f') || '', u: true, n: PAS, tri: q.get('tri') || '' };
+    const PAS = 24, e = { q: q.get('q') || '', f: q.get('f') || '', u: false, n: PAS, tri: q.get('tri') || '' };
     for (const k in F) e[k] = q.get(k) || '';
     let V = videosDeSuite(), L = [];
     const champ = $('#q', m), liste = $('#liste', m);
     champ.value = e.q;
     const options = () => { for (const k in F) { const s = $('#' + k, m); s.innerHTML = `<option value="">${F[k]}</option>` + [...new Set(V.filter(v => !e.u || v.u).map(v => v[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(x => `<option ${x === e[k] ? 'selected' : ''}>${esc(x)}</option>`).join(''); } };
     const tracer = () => {
-      const fav = lire('fav', []), ch = e.q.trim(), S = lire('saved', {}), W = lire('vus', {}), libre = !ch && !e.f && !e.tri && e.u && Object.keys(F).every(k => !e[k]);
+      const fav = lire('fav', []), ch = e.q.trim(), S = lire('saved', {}), W = lire('vus', {}), libre = !ch && !e.f && !e.tri && Object.keys(F).every(k => !e[k]);
       const base = e.f === 'hors' ? [...V, ...telecharges().filter(x => !V.some(v => v.id === x.id))] : V;
       L = base.filter(v => (!e.u || v.u || ch || e.f === 'fav' || e.f === 'hors') && (e.f !== 'fav' || fav.includes(v.id)) && (e.f !== 'hors' || v.id in S || v.id in W) && (e.f !== 'dispo' || aFichier(v)) && (!ch || correspond(v, ch)) && Object.keys(F).every(k => !e[k] || v[k] === e[k]));
       if (e.tri === 'vues') L = [...L].sort((a, b) => b.n - a.n);
@@ -228,15 +234,14 @@ const PAGE = {
     let t; const neuf = () => { e.n = PAS; tracer(); };
     /* Recherche au fil de la frappe ; le bouton cherche dans toutes les vidéos. */
     champ.oninput = () => { clearTimeout(t); t = setTimeout(() => { e.q = champ.value; neuf(); }, 180); };
-    const toutes = async () => { if (V.complet) return; $('#nb', m).textContent = 'Chargement de toutes les vidéos…'; V = await videos({ toutes: true }); V.complet = true; options(); };
+    const toutes = async () => { if (V.complet) return; V = await videos({ toutes: true }); V.complet = true; options(); tracer(); };
     $('#recherche', m).onsubmit = async x => { x.preventDefault(); champ.blur(); e.q = champ.value; e.f = ''; await toutes(); neuf(); };
     $('#more', m).onclick = () => { const a = e.n; e.n += PAS; liste.insertAdjacentHTML('beforeend', L.slice(a, e.n).map(v => carte(v)).join('')); $('#more', m).hidden = L.length <= e.n; $('#end', m).hidden = L.length > e.n; };
     for (const k in F) $('#' + k, m).onchange = x => { e[k] = x.target.value; neuf(); };
     $('.puces', m).onclick = x => { const b = x.target.closest('button'); if (!b) return; if (b.dataset.f !== undefined) e.f = e.f === b.dataset.f ? '' : b.dataset.f; else { e.tri = e.tri === b.dataset.tri ? '' : b.dataset.tri; e.g0 = 0; } neuf(); };
     $('#nb', m).onclick = x => { if (x.target.tagName === 'BUTTON') { champ.value = e.q = ''; neuf(); } };
-    $('#u', m).onchange = async x => { e.u = x.target.checked; if (!e.u) await toutes(); options(); neuf(); };
-    videos().then(() => avecChoisies(CFG.medIds)).then(x => { if (!V.complet) { V = x; options(); tracer(); } });
-    if (e.q) toutes().then(tracer);
+    $('#u', m).onchange = async x => { e.u = x.target.checked; await toutes(); options(); neuf(); };
+    videos().then(toutes).catch(() => {});
     const id = q.get('v');
     if (id && !enLecture()) { history.replaceState({ page: 'medias.html' }, '', 'medias.html'); actuelle = location.pathname; trouver(id).then(v => v ? ouvrir(v) : dire('Cette vidéo n’est plus dans le catalogue.')); }
     formulaire($('#ft', m), 'temoignages', 'Merci. Votre témoignage sera publié après validation.');
@@ -303,7 +308,7 @@ const PAGE = {
   },
 
   actualites(m) {
-    reglages().then(() => { if (CFG.liveUrl || CFG.direct) $('#live', m).innerHTML = `<a class="btn" href="tv.html">${icone('direct')} Un direct est en cours : regarder</a>`; });
+    reglages().then(() => { $('#live', m).innerHTML = annonceDirect(); });
     const tracer = L => { if (L.length) $('#ac', m).innerHTML = L.map(a => `<article class="actu">${/^https:/.test(a.image || '') ? `<img loading="lazy" src="${esc(a.image)}" alt="">` : ''}<div><small>${esc(a.quand || quand(a.date))}</small><h2>${esc(a.titre)}</h2><p>${esc(a.texte)}</p>${/^https:/.test(a.lien || '') ? `<a class="btn" target="_blank" rel="noopener" href="${esc(a.lien)}">Regarder</a>` : ''}</div></article>`).join(''); };
     tracer(lire('c:actus', []));
     getDocs(collection(db, 'actus')).then(s => { const L = s.docs.map(d => d.data()).sort((a, b) => b.date - a.date); ecrire('c:actus', L); tracer(L); }).catch(() => {});

@@ -3,7 +3,7 @@
    « vus-media » : ce qu'elle a regardé. Gardé tout seul, les plus anciens laissent la place. */
 import { doc, getDoc } from './firebase.js';
 import { db, lire, ecrire, dire, poids, feuille, icone, esc, $, $$ } from './base.js';
-import { adresse, aFichier, aVideo } from './donnees.js';
+import { adresse, aFichier, aVideo, deplier, trouver } from './donnees.js';
 import { peut, inviter, demander } from './soutien.js';
 
 export const bus = new EventTarget();
@@ -76,7 +76,7 @@ export function proposer(v) {
 }
 
 /* ---------- Vidéos en préparation ----------
-   Le fichier n'est pas encore chez nous : la demande part, l'outil de l'administration le prépare,
+   Le fichier n'est pas encore chez nous : la demande part, l'administration ajoute le fichier,
    et le téléchargement se lance tout seul dès qu'il est prêt. */
 export const attendues = () => Object.values(lire('voulues', {})).filter(x => x.type !== 'vus');
 export function oublierAttente(id) { const m = lire('voulues', {}); delete m[id]; ecrire('voulues', m); annoncer(id, { fin: true }); }
@@ -84,7 +84,7 @@ export async function mettreEnAttente(v, type) {
   const m = lire('voulues', {});
   if (type === 'vus' && m[v.id]) return;
   m[v.id] = { v, type, date: Date.now() }; ecrire('voulues', m);
-  try { await demander(v, type === 'vus'); } catch { if (type !== 'vus') dire('La demande partira dès que la connexion revient.'); return; }
+  if (type !== 'vus') try { await demander(v); } catch { dire('La demande partira dès que la connexion revient.'); return; }
   annoncer(v.id, { fin: true }); guetter();
 }
 export function preparer(v, seul) {
@@ -101,10 +101,11 @@ export async function guetter() {
   if (!L.length) return;
   if (navigator.onLine && !document.hidden) {
     tours++;
+    const P = (await getDoc(doc(db, 'settings', 'prets')).catch(() => null))?.data() || {};
     for (const { v, type } of L.sort((a, b) => (a.type === 'vus') - (b.type === 'vus') || a.date - b.date).slice(0, 12)) try {
-      if (!lire('dem', []).includes(v.id)) await demander(v, type === 'vus');
-      const x = (await getDoc(doc(db, 'videos', v.id))).data();
-      if (x?.indispo && !aFichier(x)) { oublierAttente(v.id); if (type !== 'vus') dire('« ' + v.t.slice(0, 60) + ' » n’est plus disponible sur YouTube.'); continue; }
+      if (type !== 'vus' && !lire('dem', []).includes(v.id)) await demander(v);
+      const x = P[v.id] ? deplier(P[v.id]) : (await trouver(v.id).catch(() => null));
+      if (x?.indispo) { oublierAttente(v.id); if (type !== 'vus') dire('« ' + v.t.slice(0, 60) + ' » n’est plus disponible sur YouTube.'); continue; }
       if (!x || !aFichier(x)) continue;
       const y = { ...v, ...x, id: v.id, t: v.t, n: v.n, l: v.l }, t = type === 'audio' || !aVideo(y) ? 'audio' : 'video';
       oublierAttente(v.id);

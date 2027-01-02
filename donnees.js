@@ -19,16 +19,31 @@ export async function reglages(frais = false) {
   }).catch(() => CFG = c?.d || {}).finally(() => delete attente.cfg);
 }
 
-/* Corrections de l'administration et compteurs : relus au plus toutes les 20 minutes. */
+/* Les fichiers prêts tiennent dans une seule fiche, « vidéo|audio|légère|poids|durée » : le site reste rapide même avec des milliers de vidéos. */
+const NUAGE = 'https://res.cloudinary.com/jcd371fs/video/upload/';
+const court = u => String(u || '').replace(NUAGE, ''), long = u => !u || /^https?:/.test(u) ? u || '' : NUAGE + u;
+export const plier = o => [court(o.url), court(o.audio), court(o.leger), +o.poids || 0, +o.s || 0].join('|');
+export const deplier = t => { if (t === '!') return { indispo: 1 }; const [u, a, l, p, s] = String(t).split('|'); return { url: long(u), audio: long(a), leger: long(l), poids: +p || 0, ...(+s && { s: +s }) }; };
+/* Corrections de l'administration, fichiers prêts et compteurs : relus au plus toutes les 20 minutes. */
 async function complements(frais) {
   const c = lire('c:comp', null);
-  if (!frais && c && Date.now() - c.t < 20 * MIN) return c;
+  if (!frais && c && c.maj === CFG.maj && Date.now() - c.t < 20 * MIN) return c;
   return attente.comp ??= (async () => {
-    const l = { t: Date.now(), v: c?.v || {}, s: c?.s || {} };
-    const [v, s] = await Promise.allSettled([getDocs(collection(db, 'videos')), getDocs(collection(db, 'stats'))]);
-    if (v.status === 'fulfilled') { l.v = {}; v.value.forEach(d => l.v[d.id] = d.data()); }
-    if (s.status === 'fulfilled') { l.s = {}; s.value.forEach(d => l.s[d.id] = d.data()); }
-    if (v.status === 'rejected' && s.status === 'rejected') return c || l;
+    const l = { t: Date.now(), maj: CFG.maj, tv: c?.tv || 0, ts: c?.ts || 0, v: c?.v || {}, s: c?.s || {}, m: c?.m || {}, p: c?.p || {} };
+    /* Les fiches ne sont relues que si l'administration a changé quelque chose, ou une fois par jour. */
+    const tout = frais || !c || c.maj !== CFG.maj || Date.now() - l.tv > 864e5, fiche = n => getDoc(doc(db, 'settings', n)), non = Promise.reject(Error('inutile')); non.catch(() => {});
+    const compteurs = async () => {
+      const x = (await fiche('vues')).data();
+      if (x && Date.now() - x._t < 2 * 864e5) return Object.fromEntries(Object.entries(x).filter(([k]) => k !== '_t').map(([k, y]) => { const [a, b] = String(y).split(','); return [k, { views: +a, likes: +b }]; }));
+      if (Date.now() - l.ts < 864e5) return l.s;
+      const r = {}; (await getDocs(collection(db, 'stats'))).forEach(d => r[d.id] = d.data()); l.ts = Date.now(); return r;
+    };
+    const [v, s, m, p] = await Promise.allSettled([tout ? getDocs(collection(db, 'videos')) : non, compteurs(), tout ? fiche('masques') : non, fiche('prets')]);
+    if (p.status === 'fulfilled') l.p = p.value.data() || {};
+    if (m.status === 'fulfilled') l.m = m.value.data() || {};
+    if (v.status === 'fulfilled') { l.v = {}; l.tv = Date.now(); v.value.forEach(d => l.v[d.id] = d.data()); }
+    if (s.status === 'fulfilled') l.s = s.value;
+    if (p.status === 'rejected' && s.status === 'rejected') return c || l;
     ecrire('c:comp', l);
     return l;
   })().finally(() => delete attente.comp);
@@ -49,13 +64,26 @@ function grand() {
 
 /* Titres venus de YouTube : on retire les mots-clés et les symboles décoratifs. */
 export const propre = t => (String(t).replace(/#[^\s#]+/g, ' ').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s|,.:-]+|[\s|,:-]+$/g, '') || String(t).replace(/#/g, '').trim());
+/* Ce que l'administration a retiré : une vidéo, une chaîne entière, ou tous les titres qui contiennent un mot. */
+const mots = t => ' ' + norm(t).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+export const contient = (titre, mot) => mots(titre).includes(mots(mot)) && !!mots(mot).trim();
+function trieur(m = {}) {
+  const ids = new Set((m.ids || '').split(' ')), sup = new Set((m.sup || '').split(' ')), C = new Set(CFG.hiddenCh || []), W = CFG.hiddenMots || [];
+  return v => sup.has(v.id) ? 'supprimee' : v.hidden || ids.has(v.id) ? 'masquee' : C.has(v.c) ? 'chaine' : W.some(w => contient(v.t, w)) ? 'mot' : '';
+}
+/* Le tirage au hasard puise dans les vidéos qui citent l'URHC, ou dans toutes, au choix de l'administration. */
+export const enVue = v => !!v.u || CFG.tirage === 'toutes';
+/* Le direct est-il ouvert, ou annoncé pour plus tard ? */
+export const enDirect = () => /^https:/.test(CFG.liveUrl || '') && Date.now() >= (+CFG.liveAt || 0);
+export const bientot = () => /^https:/.test(CFG.liveUrl || '') && Date.now() < (+CFG.liveAt || 0);
 function assembler(base, c, cachees) {
   const m = new Map(base.map(v => [v.id, { ...VIDE, ...v }]));
   for (const [id, x] of Object.entries(c.v)) m.set(id, { ...VIDE, ...m.get(id), ...x, id });
+  for (const [id, t] of Object.entries(c.p || {})) { const v = m.get(id); if (v) { const x = deplier(t); if (v.s) delete x.s; Object.assign(v, x); } }
   for (const v of Object.values(lire('saved', {}))) if (!m.has(v.id)) m.set(v.id, { ...VIDE, ...v });
   for (const [id, x] of Object.entries(c.s)) { const v = m.get(id); if (v) { v.n += x.views || 0; v.l += x.likes || 0; } }
-  const hc = CFG.hiddenCh || [];
-  return [...m.values()].filter(v => v.t && (cachees || (!v.hidden && !hc.includes(v.c))))
+  const etat = trieur(c.m);
+  return [...m.values()].filter(v => v.t && (v.retrait = etat(v), cachees || !v.retrait))
     .map(v => cachees ? v : { ...v, t: propre(v.t) })
     .sort((a, b) => jour(b).localeCompare(jour(a)) || a.id.localeCompare(b.id));
 }
@@ -63,7 +91,7 @@ function assembler(base, c, cachees) {
 export let TOUT = [];
 export async function videos({ toutes = false, frais = false, cachees = false } = {}) {
   await reglages(frais);
-  const base = toutes ? await grand().catch(() => CATALOGUE) : CATALOGUE;
+  const base = toutes || CFG.tirage === 'toutes' ? await grand().catch(() => CATALOGUE) : CATALOGUE;
   const L = assembler(base, await complements(frais), cachees);
   if (!cachees) TOUT = L;
   return L;
