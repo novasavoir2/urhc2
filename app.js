@@ -1,10 +1,10 @@
 /* URHCFocus : navigation sans rechargement, pages, accueil qui change, musique d'ambiance. */
 import { addDoc, collection, getDocs, query, where } from './firebase.js';
-import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, fcfa, quand, whatsapp, courriel, confirmer, norm, muette } from './base.js';
+import { db, $, $$, esc, icone, dire, feuille, formulaire, lire, ecrire, hasard, melanger, nombre, duree, poids, quand, whatsapp, courriel, confirmer, norm, muette } from './base.js';
 import { CFG, TOUT, reglages, videos, videosDeSuite, avecChoisies, trouver, correspond, carte, jour, aFichier, vignette, lien, sous, historique, position } from './donnees.js';
 import { ouvrir, menu, auHasard, enLecture, estPlein, reduireVue, pause } from './lecteur.js';
-import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde } from './horsligne.js';
-import { MOI, compte, suivre, rang, NOMS, rattacher, noterEnvoi, mesEnvois, RAISON, actualiser } from './soutien.js';
+import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde, attendues, oublierAttente, guetter } from './horsligne.js';
+import { MOI, compte, suivre, rang, NOMS, rattacher, noterEnvoi, carteCle, actualiser } from './soutien.js';
 import { allumer, ECRAN, tele } from './tele.js';
 
 /* ------------------------------------------------------------------ Musique d'ambiance : chaque page a la sienne */
@@ -251,6 +251,8 @@ const PAGE = {
       $('#dl', m).innerHTML = D.length ? D.map(v => ligne(v, 'saved')).join('') : `<div class="vide-p">${icone('hors')}<h3>Rien de téléchargé pour l’instant</h3><p>Ouvrez une vidéo et touchez « Télécharger ». Elle restera ici, même sans connexion.</p><div class="bar"><a class="btn" href="medias.html?f=dispo">Voir les vidéos téléchargeables</a></div></div>`;
       $('#vues', m).innerHTML = W.length ? W.map(v => ligne(v, 'vus')).join('') : '<p class="rien">Les vidéos de l’Église que vous regardez jusqu’à la moitié sont gardées ici toutes seules, pour les revoir sans connexion.</p>';
       $('#tout', m).hidden = D.length < 2;
+      const A = attendues();
+      $('#prep', m).innerHTML = A.length ? `<h2 class="t">En préparation</h2><p class="doux">Le téléchargement se lance tout seul dès que le fichier est prêt.</p>${A.map(({ v, type }) => `<div class="encours prep"><span><b>${esc(v.t)}</b><small>${type === 'audio' ? 'Audio' : 'Vidéo'}</small></span><button class="rond" data-plus="${esc(v.id)}" aria-label="Annuler">${icone('fermer')}</button></div>`).join('')}` : '';
       const p = await place();
       $('#place', m).innerHTML = `<div class="jauge"><i style="width:${Math.min(100, p.pris / (p.pris + p.vues + p.libre || 1) * 100)}%"></i><i class="b" style="width:${Math.min(100, p.vues / (p.pris + p.vues + p.libre || 1) * 100)}%"></i></div><p class="doux">Téléchargements : ${poids(p.pris) || '0 Mo'}. Gardées après lecture : ${poids(p.vues) || '0 Mo'}.${p.libre ? ` Encore ${poids(p.libre)} possibles.` : ''}</p>`;
       file();
@@ -260,6 +262,7 @@ const PAGE = {
     bus.addEventListener('etat', maj);
     m.onclick = async e => {
       const s = e.target.closest('[data-stop]'); if (s) return annuler(s.dataset.stop);
+      const pl = e.target.closest('[data-plus]'); if (pl) return oublierAttente(pl.dataset.plus);
       const c = e.target.closest('.dl'); if (!c) return;
       const ou = c.dataset.ou, L = ou === 'saved' ? telecharges() : dejaVues(), v = L.find(x => x.id === c.dataset.id);
       if (e.target.closest('.ec')) return ouvrir(v, { mode: 'audio', suite: aPartir(L, v) });
@@ -289,7 +292,7 @@ const PAGE = {
       $('#f3', m).innerHTML = h.slice(0, 30).map(v => carte(v, 'rang')).join('') || '<p class="rien">Ce que vous regardez apparaîtra ici.</p>';
       $('#effacer', m).hidden = !h.length;
     };
-    const moi = () => { $('#carte-moi', m).innerHTML = MOI ? `<span class="rg ${rang()}">${NOMS[rang()]}</span><p><b>${esc(MOI.email)}</b></p><p class="doux">${rang() === 'fidele' ? 'Soutenez l’œuvre pour ouvrir les téléchargements.' : 'Merci. Votre soutien garde l’œuvre en ligne.'}</p><a class="btn creux" href="compte.html">Mon compte</a>` : `<p>Un compte garde la trace de votre soutien et ouvre les téléchargements.</p><a class="btn creux" href="compte.html">Se connecter / S’inscrire</a>`; };
+    const moi = () => carteCle($('#carte-moi', m));
     moi(); const fin = suivre(moi), maj = () => tracer();
     videosDeSuite(); tracer(); videos().then(tracer);
     bus.addEventListener('etat', maj); addEventListener('media-fini', maj); addEventListener('favoris', maj);
@@ -319,22 +322,16 @@ const PAGE = {
   soutenir(m) {
     const f = $('#fs', m);
     m.onclick = e => {
-      const b = e.target.closest('[data-num]'), t = e.target.closest('[data-m]');
+      const b = e.target.closest('[data-num]');
       if (b) navigator.clipboard.writeText(b.dataset.num).then(() => { b.lastChild.textContent = ' Numéro copié'; });
-      if (t) { f.montant.value = t.dataset.m; $$('.montants button', m).forEach(x => x.setAttribute('aria-pressed', x === t)); }
     };
     const voir = () => {
-      $('#raison', m).textContent = CFG.raison || RAISON;
-      $('#seuil', m).textContent = +CFG.seuil > 0 ? `À partir de ${fcfa(CFG.seuil)} au total` : 'Montant bientôt annoncé';
-      $$('.rangs > div', m).forEach(l => l.classList.toggle('mien', !!MOI && l.dataset.r === rang()));
-      $('#sans', m).hidden = !!MOI; $('#avec', m).hidden = !MOI;
-      if (MOI) $('#avec', m).textContent = `Ce soutien sera rattaché au compte ${MOI.email}. Dès que nous l’avons vérifié, vos téléchargements s’ouvrent.`;
-      const L = mesEnvois();
-      $('#envois', m).innerHTML = L.length ? `<h3>Mes envois</h3><ul class="envois">${L.map(x => `<li><b>${x.montant ? fcfa(x.montant) : esc(x.choix)}</b><span>${quand(x.date)}</span><em class="${x.confirme ? 'valide' : 'attente'}">${x.confirme ? 'Confirmé' : 'En vérification'}</em></li>`).join('')}</ul>` : '';
+      $$('.rangs > div', m).forEach(l => l.classList.toggle('mien', l.dataset.r === rang()));
+      carteCle($('#ma-cle', m));
     };
-    voir(); reglages().then(voir); const fin = suivre(voir);
-    f.choix.onchange = () => { f.message.value = 'Bonjour, mon choix : ' + f.choix.value + '.'; };
-    formulaire(f, 'messages', 'Merci pour votre soutien. Message envoyé.', d => rattacher({ ...d, ...(d.montant && { montant: +String(d.montant).replace(/\D/g, '') || 0 }) }), d => { noterEnvoi(d); voir(); $$('.montants button', m).forEach(x => x.setAttribute('aria-pressed', false)); });
+    voir(); const fin = suivre(voir);
+    f.choix.onchange = () => { f.message.value = f.choix.selectedIndex ? 'Bonjour, je souhaite devenir partenaire.' : 'Bonjour, je souhaite soutenir l’œuvre.'; };
+    formulaire(f, 'messages', 'Merci. Votre numéro part à la validation.', rattacher, noterEnvoi);
     return fin;
   },
 
@@ -344,7 +341,7 @@ const PAGE = {
       q('#login').hidden = !!MOI; q('#app').hidden = !MOI;
       if (!MOI) return;
       q('#adm').hidden = !MOI.admin;
-      q('#moi').innerHTML = `<span class="rg ${rang()}">${NOMS[rang()]}</span><p><b>${esc(MOI.email)}</b></p><p class="doux">${MOI.admin ? 'Compte administrateur.' : rang() === 'fidele' ? 'Vous regardez tout librement. Les téléchargements s’ouvrent à ceux qui soutiennent l’œuvre.' : rang() === 'soutien' ? 'Merci. Vos téléchargements sont ouverts.' : 'Merci. Téléchargement et export sont ouverts.'}</p>`;
+      q('#moi').innerHTML = `<span class="rg ${rang()}">${MOI.admin ? 'Administration' : NOMS[rang()]}</span><p><b>${esc(MOI.email)}</b></p>`;
     };
     voir(); const fin = suivre(voir);
     let api; if (MOI || navigator.onLine) compte().then(a => { api = a; voir(); }).catch(() => {});
@@ -430,5 +427,14 @@ $('#mn').onclick = () => menuOuvert(!$('#ln').classList.contains('open'));
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#tete')) menuOuvert(false); });
 $('#bk').onclick = () => history.length > 1 ? history.back() : aller('index.html');
 ouverture(); lancer(); installer(); avis(); reseau();
-if (MOI) actualiser().catch(() => {});
+if (MOI) compte().catch(() => {});
+const rafraichir = () => { actualiser().catch(() => {}); guetter(); };
+rafraichir(); addEventListener('online', rafraichir);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) guetter(); });
+/* L'administrateur retrouve son bouton dans le menu, sur toutes les pages. */
+const boutonAdmin = () => {
+  if (!$('#ln .adm')) $('#ln').insertAdjacentHTML('beforeend', `<a class="adm" href="admin.html">${icone('reglages')}<span>Administration</span></a>`);
+  $('#ln .adm').hidden = !MOI?.admin;
+};
+boutonAdmin(); suivre(boutonAdmin);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

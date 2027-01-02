@@ -17,6 +17,7 @@
   ],
   "shortcuts": [
     { "name": "Mes téléchargements", "url": "telechargements.html" },
-    { "name": "URHCFocus TV", "url": "tv.html" }
+    { "name": "URHCFocus TV", "url": "tv.html" },
+    { "name": "Administration", "url": "admin.html" }
   ]
 }

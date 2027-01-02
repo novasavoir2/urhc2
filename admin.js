@@ -1,8 +1,8 @@
 /* Administration d'URHCFocus. Chaque onglet se dessine quand on l'ouvre. */
-import { doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, collection, query, where, increment, writeBatch } from './firebase.js';
-import { db, ADMINS, $, $$, esc, icone, norm, nombre, duree, fcfa, quand, poids, dire, confirmer, feuille, melanger, ecrire } from './base.js';
+import { doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, collection, query, where, writeBatch } from './firebase.js';
+import { db, ADMINS, $, $$, esc, icone, norm, nombre, duree, quand, poids, dire, confirmer, feuille, melanger, ecrire } from './base.js';
 import { CFG, reglages, videos, correspond, vignette, aFichier, retrouver } from './donnees.js';
-import { MOI, compte, suivre, NOMS, RAISON } from './soutien.js';
+import { MOI, compte, suivre, NOMS, RAISON, chiffres, empreinte } from './soutien.js';
 import { televerser, versions } from './envoi.js';
 import { autoTV } from './tele.js';
 
@@ -15,13 +15,16 @@ const yt = s => (s.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/) || (/^
 let V = [], B = null;
 const titre = id => V.find(v => v.id === id)?.t || id;
 const charger = async frais => { V = await videos({ toutes: true, cachees: true, frais }); return V; };
-/* Le rang d'une personne, d'après ce qu'elle a donné. */
-const rangDe = s => !s || s.arret ? 'fidele' : s.rang === 'partenaire' || (+CFG.seuil > 0 && (+s.total || 0) >= +CFG.seuil) ? 'partenaire' : s.total > 0 || s.rang === 'soutien' ? 'soutien' : 'fidele';
-/* Ce que le site lit pour ouvrir les téléchargements : un numéro de compte et un rang, sans nom ni montant. */
-async function publierRangs() {
+/* Ce que le site lit pour ouvrir les téléchargements : une empreinte du numéro et un titre, jamais le numéro. */
+async function publierNumeros() {
   const S = await liste('soutiens'), R = {};
-  for (const x of S) { const k = rangDe(x); if (k !== 'fidele') R[x._] = { r: k, t: x.date || 0 }; }
+  for (const x of S) if (!x.arret && chiffres(x._) === x._) R[x.h || await empreinte(x._)] = { r: x.rang === 'partenaire' ? 'partenaire' : 'soutien' };
   await setDoc(doc(db, 'settings', 'soutiens'), R);
+}
+async function enregistrer({ nom, tel, rang }) {
+  const n = chiffres(tel); if (!n) throw Error('ce numéro est incomplet.');
+  await setDoc(doc(db, 'soutiens', n), { nom, tel, h: await empreinte(n), date: Date.now(), arret: false, ...(rang && { rang }) }, { merge: true });
+  return n;
 }
 const estSoutien = x => x.type === 'soutien' || (!!x.choix && !x.video);
 const visible = v => !v.hidden && !(CFG.hiddenCh || []).includes(v.c);
@@ -29,7 +32,7 @@ const mini = v => vignette(v) ? `<img loading="lazy" width="112" height="63" src
 const ligne = (v, actions, plus = '') => `<div class="li" data-id="${esc(v.id)}">${mini(v)}<span><b>${esc(v.t)}</b><small>${[v.c, v.d, v.s ? duree(v.s) : ''].filter(Boolean).map(esc).join(', ')}${plus}</small></span><div class="li-a">${actions}</div></div>`;
 
 const ONGLETS = {
-  tableau: ['tableau', 'Vue d’ensemble'], soutiens: ['don', 'Soutiens'], fichiers: ['boite', 'Mettre des vidéos en ligne'], tv: ['tv', 'Télévision et direct'], videos: ['video', 'Vidéos'], accueil: ['accueil', 'Accueil et Médias'],
+  tableau: ['tableau', 'Vue d’ensemble'], soutiens: ['don', 'Soutiens'], fichiers: ['hors', 'Téléchargements'], tv: ['tv', 'Télévision et direct'], videos: ['video', 'Vidéos'], accueil: ['accueil', 'Accueil et Médias'],
   actus: ['actus', 'Actualités'], messages: ['contact', 'Boîte de réception'], textes: ['texte', 'Textes et photos'], chaines: ['chaine', 'Retirer une chaîne']
 };
 
@@ -39,34 +42,40 @@ const VUE = {
     const [S, Z, T, R] = await Promise.all(['stats', 'messages', 'temoignages', 'propositions'].map(c => liste(c).catch(() => []))), P = Z.filter(x => estSoutien(x) && !x.traite), D = Z.filter(x => x.nom === 'Demande'), M = Z.filter(x => !estSoutien(x) && x.nom !== 'Demande');
     const som = k => S.reduce((a, x) => a + (+x[k] || 0), 0), att = P.length, aVoir = M.length + R.length + T.filter(x => !x.approved).length;
     const top = S.filter(x => x.views).sort((a, b) => b.views - a.views).slice(0, 8);
-    B.innerHTML = `<h1>Vue d’ensemble</h1><div class="chiffres">${[[att, 'soutien' + (att > 1 ? 's' : '') + ' à vérifier', 'soutiens'], [aVoir, 'message' + (aVoir > 1 ? 's' : '') + ' à traiter', 'messages'], [D.length, 'vidéos demandées', 'fichiers'], [V.filter(aFichier).length, 'vidéos téléchargeables', 'fichiers'], [som('views'), 'lectures sur le site', ''], [V.filter(v => visible(v) && v.u).length, 'vidéos URHC en ligne', 'videos']].map(([n, t, o]) => `<a ${o ? `href="#${o}"` : ''}><b>${nombre(n)}</b><span>${t}</span></a>`).join('')}</div>
+    B.innerHTML = `<h1>Vue d’ensemble</h1><div class="chiffres">${[[att, 'numéro' + (att > 1 ? 's' : '') + ' à valider', 'soutiens'], [aVoir, 'message' + (aVoir > 1 ? 's' : '') + ' à traiter', 'messages'], [D.length, 'vidéos demandées', 'fichiers'], [V.filter(aFichier).length, 'vidéos téléchargeables', 'fichiers'], [som('views'), 'lectures sur le site', ''], [V.filter(v => visible(v) && v.u).length, 'vidéos URHC en ligne', 'videos']].map(([n, t, o]) => `<a ${o ? `href="#${o}"` : ''}><b>${nombre(n)}</b><span>${t}</span></a>`).join('')}</div>
 <h2>Les plus lues sur le site</h2><div class="lis">${top.map(x => { const v = V.find(y => y.id === x._); return v ? ligne(v, `<b>${nombre(x.views)}</b>`) : ''; }).join('') || '<p class="rien">Pas encore de lecture.</p>'}</div>`;
   },
 
   async soutiens() {
     const [Z, S] = await Promise.all([liste('messages'), liste('soutiens')]), P = Z.filter(estSoutien).sort((a, b) => b.date - a.date);
-    const A = P.filter(x => !x.traite), F = P.filter(x => x.traite).slice(0, 30);
-    B.innerHTML = `<h1>Soutiens</h1><p>Vérifiez sur votre téléphone que l’argent est bien arrivé, puis touchez « Argent reçu ». Les téléchargements de la personne s’ouvrent aussitôt.</p>
-<h2>À vérifier</h2><div class="lis">${A.map(x => `<div class="li sans-i" data-p="${x._}"><span><b>${esc(x.nom)}${x.montant ? ', ' + fcfa(x.montant) : ''}</b><small>${[x.choix, x.reseau, x.tel, quand(x.date), x.reference && 'réf. ' + x.reference].filter(Boolean).map(esc).join(', ')}</small>${x.message ? `<p>${esc(x.message)}</p>` : ''}<small>${x.uid ? 'Compte : ' + esc(x.email) : 'Sans compte : rien à ouvrir. La personne doit se connecter, puis renvoyer le formulaire.'}</small></span><div class="li-a">${x.uid ? `<input type="number" min="0" value="${+x.montant || ''}" placeholder="FCFA" aria-label="Montant reçu en FCFA"><button class="plein" data-ok>Argent reçu</button>` : '<button data-vu>C’est noté</button>'}${x.uid ? '<button data-non>Non retrouvé</button>' : ''}</div></div>`).join('') || '<p class="rien">Aucun soutien en attente.</p>'}</div>
-<h2>Partenaires et export</h2><form class="form" id="seuil"><label>Total à partir duquel on devient partenaire, en FCFA<input type="number" name="seuil" min="0" value="${+CFG.seuil || ''}" placeholder="Pas encore fixé"></label><label>Pourquoi le téléchargement demande un soutien<textarea name="raison" rows="4" placeholder="${esc(RAISON)}">${esc(CFG.raison || '')}</textarea></label><button class="plein">Enregistrer</button></form>
-<h2>Ceux qui soutiennent (${S.length})</h2><div class="lis">${S.sort((a, b) => (b.total || 0) - (a.total || 0)).map(x => `<div class="li sans-i" data-s="${x._}"><span><b>${esc(x.nom || x.email || x._)}</b><small>${fcfa(x.total)}, ${x.arret ? 'accès suspendu' : NOMS[rangDe(x)]}</small></span><div class="li-a"><button data-r>${x.rang === 'partenaire' ? 'Retirer partenaire' : 'Nommer partenaire'}</button><button data-st>${x.arret ? 'Rouvrir' : 'Suspendre'}</button></div></div>`).join('') || '<p class="rien">Personne pour le moment.</p>'}</div>
-${F.length ? `<h2>Déjà traités</h2><div class="lis">${F.map(x => `<div class="li sans-i" data-p="${x._}"><span><b>${esc(x.nom)}${x.montant ? ', ' + fcfa(x.montant) : ''}</b><small>${quand(x.date)}, ${{ valide: 'confirmé', refuse: 'non retrouvé' }[x.traite] || 'noté'}</small></span><div class="li-a"><button class="rond" data-sup aria-label="Supprimer">${icone('corbeille')}</button></div></div>`).join('')}</div>` : ''}`;
-    $('#seuil').onsubmit = essai(async e => { e.preventDefault(); const d = new FormData(e.target); await regler({ seuil: +d.get('seuil') || 0, raison: d.get('raison').trim() }); await publierRangs(); VUE.soutiens(); });
+    const A = P.filter(x => !x.traite), F = P.filter(x => x.traite).slice(0, 30), T = S.filter(x => chiffres(x._) === x._).sort((a, b) => (b.date || 0) - (a.date || 0));
+    B.innerHTML = `<h1>Soutiens</h1><p>Le numéro WhatsApp est la clé. Dès qu’il est validé ici, la personne l’écrit sur son appareil et tout s’ouvre : téléchargement, écoute sans connexion, export.</p>
+<h2>À valider (${A.length})</h2><div class="lis">${A.map(x => `<div class="li sans-i" data-p="${x._}"><span><b>${esc(x.nom)}, ${esc(x.tel || 'sans numéro')}</b><small>${[x.choix, x.reseau, quand(x.date), x.reference && 'réf. ' + x.reference].filter(Boolean).map(esc).join(', ')}</small>${x.message ? `<p>${esc(x.message)}</p>` : ''}</span><div class="li-a"><button class="plein" data-ok>Valider le numéro</button><button data-non>Pas retrouvé</button></div></div>`).join('') || '<p class="rien">Rien à valider pour le moment.</p>'}</div>
+<h2>Ajouter un numéro</h2><form class="form" id="aj"><label>Nom<input name="nom" required maxlength="80"></label><label>Numéro WhatsApp<input name="tel" type="tel" required pattern="[0-9+\\(\\)\\. \\-]{8,}" title="Écrivez le numéro en chiffres" maxlength="30" placeholder="01 52 55 21 06"></label><label>Titre<select name="rang"><option value="soutien">Soutien de l’œuvre</option><option value="partenaire">Partenaire</option></select></label><button class="plein">Ajouter</button></form>
+<h2>Numéros ouverts (${T.filter(x => !x.arret).length})</h2><input type="search" id="sq" placeholder="Chercher un nom ou un numéro"><div class="lis" id="nl"></div>
+<details><summary>Le texte affiché avant le premier téléchargement</summary><form class="form" id="rs"><label>Votre texte<textarea name="raison" rows="4" placeholder="${esc(RAISON)}">${esc(CFG.raison || '')}</textarea></label><button class="plein">Enregistrer</button></form></details>
+${F.length ? `<h2>Déjà traités</h2><div class="lis">${F.map(x => `<div class="li sans-i" data-p="${x._}"><span><b>${esc(x.nom)}</b><small>${quand(x.date)}, ${x.traite === 'valide' ? 'validé' : 'pas retrouvé'}</small></span><div class="li-a"><button class="rond" data-sup aria-label="Supprimer">${icone('corbeille')}</button></div></div>`).join('')}</div>` : ''}`;
+    const tracer = () => { const q = norm($('#sq').value), c = q.replace(/\D/g, ''); $("#nl").innerHTML = T.filter(x => !q || norm(x.nom).includes(q) || c && String(x.tel).replace(/\D/g, '').includes(c)).slice(0, 100).map(x => `<div class="li sans-i" data-s="${x._}"><span><b>${esc(x.nom)}, ${esc(x.tel)}</b><small>${x.arret ? 'Accès suspendu' : NOMS[x.rang === 'partenaire' ? 'partenaire' : 'soutien']}, depuis le ${quand(x.date)}</small></span><div class="li-a"><button data-r>${x.rang === 'partenaire' ? 'Retirer le titre de partenaire' : 'Nommer partenaire'}</button><button data-st>${x.arret ? 'Rouvrir' : 'Suspendre'}</button><button class="rond" data-eff aria-label="Supprimer">${icone('corbeille')}</button></div></div>`).join('') || '<p class="rien">Aucun numéro.</p>'; };
+    tracer(); $('#sq').oninput = tracer;
+    $('#rs').onsubmit = essai(async e => { e.preventDefault(); await regler({ raison: e.target.raison.value.trim() }); });
+    $('#aj').onsubmit = essai(async e => { e.preventDefault(); await enregistrer(Object.fromEntries(new FormData(e.target))); await publierNumeros(); dire('Numéro ajouté. Tout est ouvert pour cette personne.'); VUE.soutiens(); });
     B.onclick = essai(async e => {
       const b = e.target.closest('button'), p = b?.closest('[data-p]'), s = b?.closest('[data-s]');
       if (p) {
-        const x = P.find(y => y._ === p.dataset.p), r = doc(db, 'messages', x._), m = Math.round(+$('input', p)?.value || 0);
+        const x = P.find(y => y._ === p.dataset.p), r = doc(db, 'messages', x._);
         if ('sup' in b.dataset) { if (!await confirmer('Supprimer définitivement ?', x.nom, 'Supprimer')) return; await deleteDoc(r); return VUE.soutiens(); }
-        if ('ok' in b.dataset && m < 1) return dire('Écrivez le montant reçu.');
         $$('button', p).forEach(y => y.disabled = true);
-        if ('ok' in b.dataset) { const w = writeBatch(db); w.set(doc(db, 'soutiens', x.uid), { total: increment(m), nom: x.nom, email: x.email || '', date: Date.now() }, { merge: true }); w.update(r, { traite: 'valide', montant: m }); await w.commit(); await publierRangs(); dire('Confirmé. Les téléchargements sont ouverts.'); }
-        else { await updateDoc(r, { traite: 'non' in b.dataset ? 'refuse' : 'note' }); dire('C’est noté.'); }
+        try {
+          if ('ok' in b.dataset) { await enregistrer({ nom: x.nom, tel: x.tel, rang: /partenaire/i.test(x.choix) ? 'partenaire' : '' }); await publierNumeros(); await updateDoc(r, { traite: 'valide' }); dire('Validé. Les téléchargements sont ouverts pour ce numéro.'); }
+          else { await updateDoc(r, { traite: 'refuse' }); dire('C’est noté.'); }
+        } finally { $$('button', p).forEach(y => y.disabled = false); }
         return VUE.soutiens();
       }
       if (s) {
-        const x = S.find(y => y._ === s.dataset.s), r = doc(db, 'soutiens', x._);
-        await updateDoc(r, 'r' in b.dataset ? { rang: x.rang === 'partenaire' ? '' : 'partenaire' } : { arret: !x.arret });
-        await publierRangs(); VUE.soutiens();
+        const x = T.find(y => y._ === s.dataset.s), r = doc(db, 'soutiens', x._);
+        if ('eff' in b.dataset) { if (!await confirmer('Supprimer ce numéro ?', x.nom + ' ne pourra plus télécharger.', 'Supprimer')) return; await deleteDoc(r); }
+        else await updateDoc(r, 'r' in b.dataset ? { rang: x.rang === 'partenaire' ? 'soutien' : 'partenaire' } : { arret: !x.arret });
+        await publierNumeros(); VUE.soutiens();
       }
     });
   },
@@ -74,22 +83,28 @@ ${F.length ? `<h2>Déjà traités</h2><div class="lis">${F.map(x => `<div class=
   async fichiers() {
     await charger();
     const D = (await liste('messages')).filter(x => x.nom === 'Demande'); V.forEach(v => { v.dem = 0; }); D.forEach(x => { const v = V.find(y => y.id === x.video); if (v) v.dem++; });
-    B.innerHTML = `<h1>Mettre des vidéos en ligne</h1><p>Une vidéo qui a son fichier ici se télécharge dans URHCFocus, se revoit sans connexion et s’écoute écran éteint. Cela marche depuis un téléphone comme depuis un ordinateur.</p><div id="esp"></div>
+    B.innerHTML = `<h1>Téléchargements</h1><p>Quand quelqu’un touche « Télécharger », la vidéo YouTube est préparée en vidéo et en audio, puis elle arrive toute seule sur son téléphone ou son ordinateur.</p><div id="esp"></div>
+<section class="panneau" id="outil"><h2>L’outil qui prépare les vidéos</h2><p id="ot"></p><div class="rang"><a class="btn plein" href="URHCFocus-videos.bat" download>${icone('hors')} Installer sur ce PC Windows</a></div><ol><li>Ouvrez le fichier téléchargé. Si Windows pose une question, touchez « Informations complémentaires », puis « Exécuter quand même ».</li><li>Écrivez l’e-mail et le mot de passe de ce compte, une seule fois.</li><li>C’est tout. Il travaille en arrière-plan et se relance seul quand le PC s’allume.</li></ol><details><summary>Je n’ai qu’un téléphone Android</summary><p>Installez l’application Termux, ouvrez-la et collez cette ligne :</p><p><code id="tx">curl -L https://urhcfocus.vercel.app/outil-telephone.sh | bash</code></p><button data-cop>${icone('copier')} Copier la ligne</button></details><label class="coche-l"><input type="checkbox" id="rt" ${CFG.recupTout ? 'checked' : ''}> <span>Préparer aussi les vidéos qui ne parlent pas de l’URHC</span></label></section>
 <section class="panneau"><h2>Envoyer plusieurs vidéos d’un coup</h2><p>Choisissez les vidéos dans votre galerie ou vos fichiers. Le site lit le nom de chaque fichier et le place tout seul sur la bonne vidéo.</p><p class="doux">Sur la chaîne YouTube de l’Église, le propriétaire récupère ses vidéos dans YouTube Studio : Contenus, les trois points de la vidéo, Télécharger.</p><div class="rang"><label class="btn plein">${icone('boite')} Choisir les vidéos<input type="file" id="fic" multiple accept="video/*,audio/*" hidden></label></div><div id="imp"></div></section>
 <h2>Ou une par une</h2><div class="puces"><button data-f="dem" aria-pressed="true">Les plus demandées</button><button data-f="ok" aria-pressed="false">Déjà en ligne</button><button data-f="" aria-pressed="false">Toutes</button></div><input type="search" id="fq" placeholder="Chercher une vidéo"><p id="fn" class="doux"></p><div class="lis" id="fl"></div>`;
     let f = 'dem';
+    const O = (await getDoc(doc(db, 'settings', 'outil'))).data(), min = O ? Math.round((Date.now() - O.t) / 6e4) : 0;
+    $('#ot').innerHTML = !O ? 'Pas encore installé.' : min > 15 ? `<b>Arrêté.</b> Dernière activité : ${new Date(O.t).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}. Allumez l’appareil où il est installé.` : `<b class="marche">En marche.</b> ${{ travail: `Il prépare « ${esc(O.titre)} »${O.reste > 1 ? `, encore ${O.reste} ensuite` : ''}.`, pause: 'YouTube demande d’attendre un peu, il reprend seul.', plein: 'L’espace en ligne est plein.' }[O.etat] || 'Rien à préparer pour l’instant.'}`;
+    $('#rt').onchange = essai(e => regler({ recupTout: e.target.checked }));
     const tracer = () => {
       const q = $('#fq').value.trim();
       let L = V.filter(v => visible(v) && (q ? correspond(v, q) : v.u));
-      if (f === 'dem') L = [...L].filter(v => !aFichier(v)).sort((a, b) => (b.dem || 0) - (a.dem || 0) || b.n - a.n);
+      if (f === 'dem') L = [...new Set([...(q ? [] : V.filter(v => v.dem && !v.hidden)), ...L])].filter(v => !aFichier(v)).sort((a, b) => (b.dem || 0) - (a.dem || 0) || b.n - a.n);
       if (f === 'ok') L = L.filter(aFichier);
       $('#fn').textContent = L.length + ' vidéos';
-      $('#fl').innerHTML = L.slice(0, 40).map(v => ligne(v, `<button data-aj>${aFichier(v) ? 'Modifier' : 'Mettre le fichier'}</button>`, `${v.dem ? `, <b>${v.dem} demande${v.dem > 1 ? 's' : ''}</b>` : ''}${aFichier(v) ? `. Prêt : ${[v.url && 'vidéo', v.leger && 'vidéo légère', v.audio && 'audio'].filter(Boolean).join(', ')}` : ''}`)).join('');
+      $('#fl').innerHTML = L.slice(0, 40).map(v => ligne(v, `${v.dem && !v.u && !aFichier(v) && !CFG.recupTout && !CFG.recupIds?.includes(v.id) ? '<button class="plein" data-perm>Préparer</button>' : ''}<button data-aj>${aFichier(v) ? 'Modifier' : 'Mettre le fichier'}</button>`, `${v.dem ? `, <b>${v.dem} demande${v.dem > 1 ? 's' : ''}</b>` : ''}${aFichier(v) ? `. Prêt : ${[v.url && 'vidéo', v.leger && 'vidéo légère', v.audio && 'audio'].filter(Boolean).join(', ')}` : ''}`)).join('');
     };
     const espace = () => { const H = V.filter(aFichier), o = H.reduce((a, v) => a + (+v.poids || 0), 0), m = (+CFG.espaceMax || 15) * 1e9; $('#esp').innerHTML = `<p><b>${H.length} vidéos prêtes</b>, ${poids(o) || '0 Mo'} utilisés sur ${poids(m)}.</p>`; };
     espace(); tracer(); $('#fq').oninput = tracer;
     $('#fic').onchange = e => { const F = [...e.target.files]; e.target.value = ''; importer(F, () => { espace(); tracer(); }); };
     B.onclick = e => {
+      if (e.target.closest('[data-cop]')) return navigator.clipboard.writeText($('#tx').textContent).then(() => dire('Ligne copiée.'));
+      if (e.target.matches('[data-perm]')) { const i = e.target.closest('.li').dataset.id; return essai(async () => { await regler({ recupIds: [...(CFG.recupIds || []), i] }, 'La vidéo sera préparée.'); tracer(); })(); }
       const b = e.target.closest('[data-f]');
       if (b) { f = b.dataset.f; $$('[data-f]', B).forEach(x => x.setAttribute('aria-pressed', x === b)); return tracer(); }
       if (e.target.matches('[data-aj]')) attacher(V.find(v => v.id === e.target.closest('.li').dataset.id), tracer);
@@ -205,7 +220,7 @@ ${F.length ? `<h2>Déjà traités</h2><div class="lis">${F.map(x => `<div class=
   },
 
   async textes() {
-    const K = { accroche: 'Phrase d’accueil', horaires: 'Rendez-vous, un par ligne', histoire: 'Histoire', nom1: 'Nom du fondateur', nom2: 'Nom du successeur', resp: 'Responsables, un par ligne : Nom | Fonction', fondation: 'Présentation de la Fondation', apropos: 'Page La plateforme', contact: 'Coordonnées', don: 'Phrase de la page Soutenir' }, P = { logo: 'Logo de l’Église', f1: 'Photo du fondateur', s1: 'Photo du successeur', comite: 'Photo du comité' };
+    const K = { accroche: 'Phrase d’accueil', horaires: 'Rendez-vous, un par ligne', histoire: 'Histoire', nom1: 'Nom du fondateur', nom2: 'Nom du successeur', resp: 'Responsables, un par ligne : Nom | Fonction', fondation: 'Présentation de la Fondation', apropos: 'Page La plateforme', contact: 'Coordonnées', soutien: 'Phrase de la page Soutenir' }, P = { logo: 'Logo de l’Église', f1: 'Photo du fondateur', s1: 'Photo du successeur', comite: 'Photo du comité' };
     B.innerHTML = `<h1>Textes et photos</h1><p>Un champ vide garde le texte d’origine.</p><form class="form" id="tf">${Object.entries(K).map(([k, l]) => `<label>${l}<textarea name="${k}" rows="${['nom1', 'nom2', 'accroche'].includes(k) ? 2 : 5}">${esc(CFG[k] || '')}</textarea></label>`).join('')}${Object.entries(P).map(([k, l]) => `<label>${l}<input type="file" accept="image/*" data-p="${k}"></label>`).join('')}<button class="plein">Enregistrer</button></form>`;
     $('#tf').onsubmit = essai(async e => { e.preventDefault(); const b = $('.plein', e.target); b.disabled = true; try { const d = Object.fromEntries(new FormData(e.target)); for (const i of $$('[data-p]', e.target)) if (i.files[0]) d[i.dataset.p] = (await televerser(i.files[0])).url; await regler(d); } finally { b.disabled = false; } });
   },

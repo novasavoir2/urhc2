@@ -20,7 +20,6 @@ export const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036
 export const nombre = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',').replace(',0', '') + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : (+n || 0).toLocaleString('fr-FR');
 export const duree = s => { s = Math.round(s || 0); const h = s / 3600 | 0, m = s % 3600 / 60 | 0, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 export const poids = o => !o ? '' : o > 1e9 ? (o / 1e9).toFixed(1).replace('.', ',') + ' Go' : o > 1e6 ? Math.round(o / 1e6) + ' Mo' : Math.max(1, Math.round(o / 1e3)) + ' Ko';
-export const fcfa = n => (+n || 0).toLocaleString('fr-FR') + ' FCFA';
 export const quand = t => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
 /* Mémoire de l'appareil : jamais d'erreur bloquante si elle est pleine ou refusée. */

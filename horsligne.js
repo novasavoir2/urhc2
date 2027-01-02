@@ -1,9 +1,10 @@
 /* Sans connexion : téléchargements choisis, vidéos gardées après lecture, export.
    « media »     : ce que la personne a téléchargé. Reste jusqu'à ce qu'elle le retire.
    « vus-media » : ce qu'elle a regardé. Gardé tout seul, les plus anciens laissent la place. */
-import { lire, ecrire, dire, poids, feuille, icone, esc, $, $$ } from './base.js';
+import { doc, getDoc } from './firebase.js';
+import { db, lire, ecrire, dire, poids, feuille, icone, esc, $, $$ } from './base.js';
 import { adresse, aFichier, aVideo } from './donnees.js';
-import { peut, inviter, pasEncore } from './soutien.js';
+import { peut, inviter, demander } from './soutien.js';
 
 export const bus = new EventTarget();
 const annoncer = (id, x) => bus.dispatchEvent(new CustomEvent('etat', { detail: { id, ...x } }));
@@ -51,8 +52,8 @@ const taille = url => fetch(url, { method: 'HEAD' }).then(r => r.ok ? +r.headers
 
 /* Le choix vidéo ou audio, avec le poids de chacun. */
 export function proposer(v) {
-  if (!aFichier(v)) return pasEncore(v, 'video');
-  if (!peut('telecharger')) return inviter('telecharger');
+  if (!peut()) return inviter(() => proposer(v));
+  if (!aFichier(v)) return preparer(v);
   const g = lire('saved', {})[v.id]?.dl || {};
   const choix = [];
   if (aVideo(v)) {
@@ -72,6 +73,45 @@ export function proposer(v) {
     if (g[t] && g[t].cle === u) return dire('Déjà dans vos téléchargements.');
     telecharger(v, t, u);
   };
+}
+
+/* ---------- Vidéos en préparation ----------
+   Le fichier n'est pas encore chez nous : la demande part, l'outil de l'administration le prépare,
+   et le téléchargement se lance tout seul dès qu'il est prêt. */
+export const attendues = () => Object.values(lire('voulues', {})).filter(x => x.type !== 'vus');
+export function oublierAttente(id) { const m = lire('voulues', {}); delete m[id]; ecrire('voulues', m); annoncer(id, { fin: true }); }
+export async function mettreEnAttente(v, type) {
+  const m = lire('voulues', {});
+  if (type === 'vus' && m[v.id]) return;
+  m[v.id] = { v, type, date: Date.now() }; ecrire('voulues', m);
+  try { await demander(v, type === 'vus'); } catch { if (type !== 'vus') dire('La demande partira dès que la connexion revient.'); return; }
+  annoncer(v.id, { fin: true }); guetter();
+}
+export function preparer(v, seul) {
+  const deja = lire('voulues', {})[v.id], lancer = t => { mettreEnAttente(v, t); dire('C’est noté. Le téléchargement se lancera tout seul.', 'Voir', () => dispatchEvent(new CustomEvent('aller', { detail: 'telechargements.html' }))); };
+  if (deja && deja.type !== 'vus') return dire('En préparation. Le téléchargement se lancera tout seul.');
+  if (seul) return lancer(seul);
+  const d = feuille(`<h2>Télécharger</h2><p class="doux">${esc(v.t)}</p><div class="choix"><button data-t="video">${icone('video')}<span><b>Vidéo</b><small>Se regarde sans connexion</small></span></button><button data-t="audio">${icone('casque')}<span><b>Audio</b><small>S’écoute écran éteint</small></span></button></div><p class="doux petit">Cette vidéo passe d’abord en préparation. Elle arrivera toute seule dans vos téléchargements.</p>`);
+  $('.choix', d).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { d.close(); lancer(b.dataset.t); } };
+}
+let guet, tours = 0;
+export async function guetter() {
+  clearTimeout(guet);
+  const L = Object.values(lire('voulues', {}));
+  if (!L.length) return;
+  if (navigator.onLine && !document.hidden) {
+    tours++;
+    for (const { v, type } of L.sort((a, b) => (a.type === 'vus') - (b.type === 'vus') || a.date - b.date).slice(0, 12)) try {
+      if (!lire('dem', []).includes(v.id)) await demander(v, type === 'vus');
+      const x = (await getDoc(doc(db, 'videos', v.id))).data();
+      if (x?.indispo && !aFichier(x)) { oublierAttente(v.id); if (type !== 'vus') dire('« ' + v.t.slice(0, 60) + ' » n’est plus disponible sur YouTube.'); continue; }
+      if (!x || !aFichier(x)) continue;
+      const y = { ...v, ...x, id: v.id, t: v.t, n: v.n, l: v.l }, t = type === 'audio' || !aVideo(y) ? 'audio' : 'video';
+      oublierAttente(v.id);
+      if (type === 'vus') await garderVue(y, t, adresse(y, t, t === 'video' && leger() ? 'leger' : '')); else if (peut()) telecharger(y, t);
+    } catch { break; }
+  }
+  guet = setTimeout(guetter, tours < 20 ? 30e3 : 3e5);
 }
 
 const file = [];
@@ -154,10 +194,10 @@ async function faireDeLaPlace(besoin) {
 export const tailleDe = v => Object.values(v.dl || {}).reduce((a, x) => a + (x.taille || 0), 0);
 export const limiter = () => faireDeLaPlace(0);
 
-/* Export : le fichier quitte la plateforme pour le téléphone ou l'ordinateur. Partenaires seulement. */
+/* Export : le fichier quitte la plateforme pour le téléphone ou l'ordinateur. */
 export async function exporter(v, type) {
-  if (!aFichier(v)) return pasEncore(v, 'video');
-  if (!peut('exporter')) return inviter('exporter');
+  if (!peut()) return inviter(() => exporter(v, type));
+  if (!aFichier(v)) return preparer(v);
   if (!type && aVideo(v)) {
     const d = feuille(`<h2>Exporter vers l’appareil</h2><p class="doux">${esc(v.t)}</p><div class="choix"><button data-t="video">${icone('video')}<span><b>Vidéo</b><small>Fichier à garder dans votre galerie</small></span></button><button data-t="audio">${icone('casque')}<span><b>Audio</b><small>Fichier à écouter dans votre lecteur de musique</small></span></button></div>`);
     $('.choix', d).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { d.close(); exporter(v, b.dataset.t); } };

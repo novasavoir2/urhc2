@@ -3,8 +3,8 @@
 import { addDoc, collection } from './firebase.js';
 import { db, $, $$, esc, icone, dire, feuille, lire, ecrire, nombre, duree, courriel, melanger, SITE, poids } from './base.js';
 import { TOUT, aFichier, aVideo, vignette, lien, sous, pastille, ilya, propre, estFavori, favori, noter, position, compter, trouver, videosDeSuite } from './donnees.js';
-import { source, garde, garderVue, proposer, exporter, retirer, enCours, annuler, bus, telecharges, dejaVues } from './horsligne.js';
-import { pasEncore, rang } from './soutien.js';
+import { source, garde, garderVue, proposer, exporter, retirer, enCours, annuler, bus, telecharges, dejaVues, mettreEnAttente, preparer } from './horsligne.js';
+
 
 let L, mv, ma, yt = null, v = null, mode = '', suite = [], local = false, src = '', jouait = false, relais = false, gardee = '', horloge = 0, fin = 0;
 export const enLecture = () => v;
@@ -76,7 +76,7 @@ function batir() {
 export async function ouvrir(x, { mode: m, suite: s, plein = true, depuis } = {}) {
   if (!x) return;
   m ??= aFichier(x) ? (aVideo(x) ? 'video' : 'audio') : 'yt';
-  if (m === 'audio' && !aFichier(x)) return pasEncore(x, 'audio');
+  if (m === 'audio' && !aFichier(x)) return preparer(x, 'audio');
   if (!L) batir();
   /* Les lecteurs doivent démarrer dans le geste de la personne : on les réveille tout de suite. */
   const memoire = v && v.id === x.id ? temps() : 0;
@@ -199,7 +199,11 @@ function termine() {
   if (lire('enchainer', true)) suivant(true); else etat();
 }
 const retenir = () => { const t = temps(); if (t > 5) noter(v, t, longueur()); };
-function conserver() { if (mode !== 'yt' && !local && gardee !== v.id) { gardee = v.id; garderVue(v, mode, src); } }
+/* Vue sur YouTube jusqu'à la moitié : on demande son fichier, il sera gardé dès qu'il existe. */
+function conserver() {
+  if (mode === 'yt' && v.u && gardee !== v.id && lire('garder', true) && !garde(v.id).video) { gardee = v.id; mettreEnAttente(v, 'vus').catch(() => {}); return; }
+  if (mode !== 'yt' && !local && gardee !== v.id) { gardee = v.id; garderVue(v, mode, src); }
+}
 
 let dernier = 0;
 function avance() {
@@ -268,7 +272,7 @@ function dessiner() {
   $('.titre-mini', L).innerHTML = `<b>${esc(v.t)}</b><small>${esc(sous(v))}</small>`;
   $('.fiche', L).innerHTML = `<h2>${esc(v.t)}</h2>
 ${f && aVideo(v) ? `<div class="bascule" role="group" aria-label="Mode de lecture"><button data-a="video" aria-pressed="${mode === 'video'}">${icone('video')} Regarder</button><button data-a="audio" aria-pressed="${mode === 'audio'}">${icone('casque')} Version audio</button></div>` : ''}
-<div class="ligne-c">${pastille(v)}<span class="nom"><b>${esc(propre(v.c))}</b><small>${esc([v.p || v.o, v.g].filter(Boolean).join(', ') || v.cat)}</small></span><div class="actions"><button data-a="aime" class="${lire('l' + v.id, 0) ? 'actif' : ''}" aria-label="J’aime">${icone('coeur')}<span>J’aime ${nombre(v.l)}</span></button><button data-a="fav" class="${estFavori(v.id) ? 'actif' : ''}">${icone('favori')}<span>Favori</span></button><button data-a="dl"></button>${f ? '' : `<button data-a="audio">${icone('casque')}<span>Version audio</span></button>`}<button data-a="part">${icone('partage')}<span>Partager</span></button><button data-a="exp">${icone('exporter')}<span>Exporter ${icone('etoile', 'mini-ic')}</span></button><button data-a="sig">${icone('signaler')}<span>Signaler</span></button><button data-a="fermer">${icone('fermer')}<span>Fermer</span></button></div></div>
+<div class="ligne-c">${pastille(v)}<span class="nom"><b>${esc(propre(v.c))}</b><small>${esc([v.p || v.o, v.g].filter(Boolean).join(', ') || v.cat)}</small></span><div class="actions"><button data-a="aime" class="${lire('l' + v.id, 0) ? 'actif' : ''}" aria-label="J’aime">${icone('coeur')}<span>J’aime ${nombre(v.l)}</span></button><button data-a="fav" class="${estFavori(v.id) ? 'actif' : ''}">${icone('favori')}<span>Favori</span></button><button data-a="dl"></button>${f ? '' : `<button data-a="audio">${icone('casque')}<span>Version audio</span></button>`}<button data-a="part">${icone('partage')}<span>Partager</span></button><button data-a="exp">${icone('exporter')}<span>Exporter</span></button><button data-a="sig">${icone('signaler')}<span>Signaler</span></button><button data-a="fermer">${icone('fermer')}<span>Fermer</span></button></div></div>
 <div class="desc"><p><b>${nombre(v.n)} vue${v.n > 1 ? 's' : ''}${v.d ? ' • ' + ilya(v.d) : ''}</b>${local || Object.keys(g).length ? ' • <b class="ici-s">Disponible sans connexion</b>' : ''}</p><p>${[v.cat !== 'Autres' && v.cat, v.g, v.p && 'Paroisse : ' + v.p, v.o, v.d && 'Publiée le ' + v.d].filter(Boolean).map(esc).join(' • ')}</p></div>`;
   bouton();
   $('[data-c=vitesse] b', L).textContent = String(lire('vit', 1)).replace('.', ',') + '×';
@@ -331,7 +335,7 @@ export async function menu(id, liste) {
   if (!x) return;
   const g = lire('saved', {})[x.id], f = aFichier(x), t = g ? Object.values(g.dl || {}).reduce((a, y) => a + (y.taille || 0), 0) : 0;
   const l = (a, i, n, p = '') => `<button data-a="${a}">${icone(i)}<span><b>${n}</b>${p ? `<small>${p}</small>` : ''}</span></button>`;
-  const d = feuille(`<h2 class="court">${esc(x.t)}</h2><div class="choix menu">${l('regarder', 'lire', 'Regarder')}${l('audio', 'casque', 'Version audio', f ? 'Continue écran éteint' : 'Bientôt prêt')}${g ? l('retirer', 'corbeille', 'Retirer le téléchargement', poids(t)) : l('dl', 'hors', 'Télécharger', f ? 'Reste dans URHCFocus' : 'Bientôt prêt')}${l('exp', 'exporter', 'Exporter vers mon appareil ' + icone('etoile', 'mini-ic'), rang() === 'partenaire' ? 'Partenaire' : 'Réservé aux partenaires')}${l('fav', 'favori', estFavori(x.id) ? 'Retirer des favoris' : 'Ajouter aux favoris')}${l('part', 'partage', 'Partager')}${l('sig', 'signaler', 'Signaler')}</div>`);
+  const d = feuille(`<h2 class="court">${esc(x.t)}</h2><div class="choix menu">${l('regarder', 'lire', 'Regarder')}${l('audio', 'casque', 'Version audio', f ? 'Continue écran éteint' : 'À préparer')}${g ? l('retirer', 'corbeille', 'Retirer le téléchargement', poids(t)) : l('dl', 'hors', 'Télécharger', f ? 'Reste dans URHCFocus' : 'Vidéo ou audio')}${l('exp', 'exporter', 'Exporter', 'Vers ce téléphone ou cet ordinateur')}${l('fav', 'favori', estFavori(x.id) ? 'Retirer des favoris' : 'Ajouter aux favoris')}${l('part', 'partage', 'Partager')}${l('sig', 'signaler', 'Signaler')}</div>`);
   $('.choix', d).onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a) { d.close(); agir(a, x, liste); } };
 }
 export const auHasard = () => { const P = videosDeSuite().filter(x => x.u && x.s > 60); const dispo = navigator.onLine ? P : P.filter(x => Object.keys(garde(x.id)).length); const M = melanger(dispo); M.length ? ouvrir(M[0], { suite: M.slice(1, 25) }) : dire('Rien n’est encore gardé sur cet appareil.'); };
