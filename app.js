@@ -7,7 +7,7 @@ import { embellir, qualite } from './image.js';
 import { pourVous, connait, profil } from './gouts.js';
 import { bus, telecharges, dejaVues, tailleDe, enCours, annuler, retirer, place, limiter, garde, attendues, oublierAttente, guetter } from './horsligne.js';
 import { MOI, compte, suivre, rang, NOMS, rattacher, noterEnvoi, carteCle, actualiser } from './soutien.js';
-import { allumer, ECRAN, tele } from './tele.js';
+import { allumer, ECRAN, tele, presence } from './tele.js';
 
 /* ------------------------------------------------------------------ Musique d'ambiance : chaque page a la sienne */
 const PISTES = { index: 'son1.mp4', contact: 'son1.mp4', tv: 'son2.mp4', medias: 'son2.mp4', bibliotheque: 'son2.mp4', fondation: 'son4.mp3', soutenir: 'son4.mp3' };
@@ -77,8 +77,6 @@ document.addEventListener('click', e => {
   if (plus) { e.preventDefault(); const c = plus.closest('.v'); return menu(c.dataset.id, listeDe(c)); }
   const vue = e.target.closest('.v .vue');
   if (vue) { e.preventDefault(); const c = vue.closest('.v'), L = listeDe(c), x = L.find(v => v.id === c.dataset.id); return x ? ouvrir(x, { suite: aPartir(L, x) }) : trouver(c.dataset.id).then(v => ouvrir(v)); }
-  const pr = e.target.closest('#programme li[data-id]');
-  if (pr) return trouver(pr.dataset.id).then(v => ouvrir(v));
   const a = e.target.closest('a[href]');
   if (!a) return;
   if (a.hash && a.pathname === location.pathname && a.hash !== '#hasard') return;
@@ -507,6 +505,7 @@ ouverture(); lancer(); installer(); avis(); reseau();
 if (MOI) compte().catch(() => {});
 const rafraichir = () => { actualiser().catch(() => {}); guetter(); };
 rafraichir(); addEventListener('online', rafraichir);
+presence();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) guetter(); });
 /* L'administrateur retrouve son bouton dans le menu, sur toutes les pages. */
 const boutonAdmin = () => {

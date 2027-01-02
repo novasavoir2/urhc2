@@ -6,7 +6,7 @@ import { chargerYT, illustration } from './lecteur.js';
 import { cadrer, qualite, choisirQualite, surveiller } from './image.js';
 
 const touche = (t, i, n) => `<button data-t="${t}">${icone(i)} <span>${n}</span></button>`;
-export const ECRAN = `<div class="tele" id="tele"><div class="vid"><div class="yt"><div id="tv"></div></div><div class="attente"><img src="logo-focus.webp" alt=""><p>La télévision s’allume…</p></div><span class="vw" title="En train de regarder">${icone('oeil')} <b>1</b> <span>en direct</span></span><img class="bug" src="logo-focus.webp" alt=""><div class="inter-ecran" hidden><img src="logo-focus.webp" alt=""><b>URHCFocus</b><p></p></div><button class="allumer" data-t="on"><img src="logo-focus.webp" alt="" width="84" height="84"><b>${icone('lire')} Allumer la TV</b><small></small></button></div>
+export const ECRAN = `<div class="tele" id="tele"><div class="vid"><div class="yt"><div id="tv"></div></div><div class="attente"><img src="logo-focus.webp" alt=""><p>La télévision s’allume…</p></div><span class="vw" title="Personnes présentes en ce moment">${icone('oeil')} <b>1</b> <span>en direct</span></span><img class="bug" src="logo-focus.webp" alt=""><div class="inter-ecran" hidden><img src="logo-focus.webp" alt=""><b>URHCFocus</b><p></p></div><button class="allumer" data-t="on"><img src="logo-focus.webp" alt="" width="84" height="84"><b>${icone('lire')} Allumer la TV</b><small></small></button></div>
 <div class="bandeau"><b class="nom">URHCFocus TV</b><b class="dt"></b><div><span class="tk">Bienvenue sur URHCFocus.</span></div></div>
 <div class="ctl">${touche('pp', 'pause', 'Pause')}${touche('son', 'coupe', 'Son')}${touche('qual', 'reglages', 'Qualité')}${touche('fav', 'favori', 'Favori')}${touche('plein', 'plein', 'Grand écran')}${touche('off', 'fermer', 'Éteindre')}</div></div>`;
 /* La télévision affichée en ce moment : le bouton « Couper le son » agit sur elle. */
@@ -92,6 +92,7 @@ export function allumer(racine) {
   /* La télévision ne s'allume que si la personne le veut. Le choix tient jusqu'à la fermeture de l'application. */
   let allumee; const marche = new Promise(k => { allumee = () => { T.classList.add('marche'); k(); }; });
   if (sessionStorage.tv === '1') allumee();
+  q('.vw b').textContent = NOMBRE; dispatchEvent(new Event('tv-vue'));
   let P = null, mort = false, tenu = false, cede = false, cur = '', dernier = 0, annonce = null, ecoute = null;
   const fin = [() => taches.forEach(clearInterval)];
   const tk = t => q('.tk').textContent = t;
@@ -125,15 +126,11 @@ export function allumer(racine) {
       for (const v of Q) { if (t < v.s + IL) return [v, t]; t -= v.s + IL; }
       return [Q[0], 0];
     };
-    /* Ce qui passe maintenant et ensuite, avec l'heure de chaque vidéo. */
+    /* Ce qui passe maintenant, écrit sous le bouton d'allumage. */
     const programme = () => {
-      const O = racine.querySelector('#programme'); if (CFG.direct || !Q.length) return;
-      const [v, t] = ou(); let i = Q.indexOf(v), h = Date.now() + decal - t * 1000;
-      q('.allumer small').textContent = 'En ce moment : ' + v.t;
-      if (O) O.innerHTML = Array.from({ length: Math.min(6, Q.length) }, (_, n) => { const x = Q[(i + n) % Q.length], l = `<li${n ? '' : ' class="ici"'} data-id="${esc(x.id)}"><b>${n ? new Date(h - decal).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : 'Maintenant'}</b><span>${esc(x.t)}</span></li>`; h += (x.s + IL) * 1000; return l; }).join('');
+      if (!CFG.direct && Q.length) q('.allumer small').textContent = 'En ce moment : ' + ou()[0].t;
     };
     if (CFG.tvPause || signal) {
-      const O = racine.querySelector('#programme'); if (O) O.innerHTML = `<li class="ici"><b>${CFG.tvPause ? 'Pause' : live ? 'En direct' : 'Maintenant'}</b><span>${esc(CFG.tvPause ? 'La diffusion reprend bientôt.' : nom)}</span></li>`;
       q('.allumer small').textContent = CFG.tvPause ? 'La diffusion reprend bientôt.' : (live ? 'En direct : ' : 'En ce moment : ') + nom;
     } else {
       let M = L; const ids = CFG.tvIds || [];
@@ -147,7 +144,6 @@ export function allumer(racine) {
     await marche;
     if (mort) return;
     cadre = cadrer(q('.yt'), qualite('tv')); fin.push(() => cadre.fin());
-    presence(q, taches);
     const avant = CLE(CFG);
     import('./firebase-direct.js').then(m => {
       if (mort) return;
@@ -241,16 +237,18 @@ export function allumer(racine) {
   return fermerTout;
 }
 
-/* Combien de personnes regardent en ce moment. */
-function presence(q, taches) {
-  let id = sessionStorage.vid; if (!id) sessionStorage.vid = id = Math.random().toString(36).slice(2);
-  const battre = async () => {
-    if (document.hidden) return;
-    try {
-      await setDoc(doc(db, 'presence', id), { t: serverTimestamp() });
-      const r = await getCount(query(collection(db, 'presence'), where('t', '>', Timestamp.fromMillis(Date.now() + decal - 150000))));
-      q('.vw b').textContent = Math.max(1, r.data().count);
-    } catch { /* compteur facultatif */ }
+/* Combien de personnes sont là en ce moment : celles qui regardent la TV et celles qui sont dans l'application.
+   Un appareil compte une seule fois, et reste compté quand la TV ou un audio continue écran éteint. */
+export function presence() {
+  let id = lire('vid', ''), dernier = 0; if (!id) ecrire('vid', id = Math.random().toString(36).slice(2) + Date.now().toString(36));
+  let pret;
+  const actif = () => !document.hidden || navigator.mediaSession?.playbackState === 'playing';
+  const signe = async () => { if (!actif() || !navigator.onLine || Date.now() - dernier < 1e5) return; dernier = Date.now(); await setDoc(doc(db, 'presence', id), { t: serverTimestamp() }).catch(() => { dernier = 0; }); };
+  const montrer = async () => {
+    const V = [...document.querySelectorAll('.vw')]; if (!V.length || document.hidden || !navigator.onLine) return;
+    try { await (pret ??= heure().catch(() => {})); const n = Math.max(1, (await getCount(query(collection(db, 'presence'), where('t', '>', Timestamp.fromMillis(Date.now() + decal - 240000))))).data().count); for (const v of V) $('b', v).textContent = NOMBRE = n; } catch { /* compteur facultatif */ }
   };
-  battre(); taches.push(setInterval(battre, 60000));
+  const tour = async () => { await signe(); await montrer(); };
+  tour(); setInterval(tour, 30000); document.addEventListener('visibilitychange', () => { if (!document.hidden) tour(); }); addEventListener('tv-vue', montrer);
 }
+let NOMBRE = 1;

@@ -1,7 +1,7 @@
 /* Sans connexion : l'application entière est gardée sur l'appareil.
    Pages et scripts : ceux de l'appareil s'affichent tout de suite, la version en ligne les remplace derrière.
    Images et polices : celles de l'appareil d'abord. */
-const VERSION = 'urhc-2027-10';
+const VERSION = 'urhc-2027-12';
 const COQUE = ['./', 'index.html', 'tv.html', 'eglise.html', 'medias.html', 'fondation.html', 'soutenir.html', 'contact.html', 'actualites.html', 'bibliotheque.html', 'apropos.html', 'partenaires.html', 'compte.html', 'telechargements.html',
   'style.css', 'app.js', 'base.js', 'donnees.js', 'soutien.js', 'horsligne.js', 'gouts.js', 'lecteur.js', 'image.js', 'tele.js', 'envoi.js', 'catalogue.js', 'firebase.js', 'firebase-compte.js', 'firebase-5AZ7RTIJ.js', 'firebase-ZC36563D.js',
   'icones.svg', 'manifest.webmanifest', 'cinzel.woff2', 'montserrat.woff2', 'cinzel-ext.woff2', 'montserrat-ext.woff2', 'icone-192.png', 'icone-512.png', 'badge.png',
